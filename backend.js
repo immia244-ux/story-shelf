@@ -134,16 +134,25 @@ function castOf(t) {
   return out.slice(0, 24);
 }
 const block = (n, extra) => ({ id: `${APP.short}-${n}`, name: n, content: "", role: "system", enabled: true, position: "pre_history", depth: 0, marker: null, isLocked: false, color: null, injectionTrigger: [], characterTagTrigger: [], group: null, categoryMode: null, ...extra });
+// 이 방을 누구로 플레이했는지는 지금 켜 둔 페르소나가 아니라 방에 남은 내 메시지로 정한다
+async function whoAmI(userId, chatId) {
+  const out = { id: undefined, others: [] }; let all = []; try { all = list((await spindle.personas.list({ limit: 200, userId }))?.data); } catch { return out; }
+  let mine = null; try { mine = [...list(await spindle.chat.getMessages(chatId, { tail: 120, light: true }))].reverse().find((m) => m.role === "user" && (m.name || m.extra?.persona_id)); } catch { return out; }
+  const it = mine && (all.find((p) => p.id === mine.extra?.persona_id) || all.find((p) => flat(p.name) === flat(mine.name)) || all.find((p) => same(p.name, mine.name))); if (it) out.id = it.id; const now = it?.name || mine?.name || "";
+  const names = (p) => { const t = String(p.description || ""), f = esc(first(p.name) || "\u0000"); return [p.name, new RegExp(`${f}[가-힣 ]{0,20}[(（]([A-Z][A-Za-z'’-]{1,19})`, "i").exec(t)?.[1], new RegExp(`([가-힣]{2,10})[가-힣 ]{0,20}[(（]${f}`, "i").exec(t)?.[1]].filter(Boolean).map((n) => str(n, 40)); };
+  if (now) { const self = it ? names(it) : [now]; out.others = all.filter((p) => p !== it && !self.some((n) => same(n, p.name))).flatMap(names).filter((n) => !self.some((x) => same(x, n))); } return out;
+}
 async function readCard(userId, chatId) {
-  const S = "<rp_split/>", base = await spindle.assemble({ chatId, generationType: "quiet", blocks: [block("me", { content: "<rp_me>{{user}}</rp_me>\n<rp_char>{{char}}</rp_char>" }), block("char", { marker: "char_description" }), block("lore", { marker: "world_info_before" }), block("lore2", { marker: "world_info_after" }), block("memory", { content: "{{loomSummary}}\n{{memories}}" }), block("split", { content: S }), block("persona", { marker: "persona_description" })] }, userId);
+  const mine = await whoAmI(userId, chatId);
+  const S = "<rp_split/>", base = await spindle.assemble({ chatId, ...(mine.id ? { personaId: mine.id } : {}), generationType: "quiet", blocks: [block("me", { content: "<rp_me>{{user}}</rp_me>\n<rp_char>{{char}}</rp_char>" }), block("char", { marker: "char_description" }), block("lore", { marker: "world_info_before" }), block("lore2", { marker: "world_info_after" }), block("memory", { content: "{{loomSummary}}\n{{memories}}" }), block("split", { content: S }), block("persona", { marker: "persona_description" })] }, userId);
   const all = list(base?.messages).filter((m) => typeof m.content === "string" && m.role === "system").map((m) => m.content.trim()).filter(Boolean).join("\n\n");
   const me = str(/<rp_me>([\s\S]*?)<\/rp_me>/.exec(all)?.[1], 40) || "나", char = str(/<rp_char>([\s\S]*?)<\/rp_char>/.exec(all)?.[1], 60);
-  const [card, persona = ""] = all.replace(/<rp_(me|char)>[\s\S]*?<\/rp_\1>\s*/g, "").split(S); return { me, char, card: card.trim(), persona: persona.trim() };
+  const [card, persona = ""] = all.replace(/<rp_(me|char)>[\s\S]*?<\/rp_\1>\s*/g, "").split(S); return { me, char, card: card.trim(), persona: persona.trim(), others: mine.others };
 }
 async function peopleOf(userId, chatId, messages, mem) {
   let c = { me: "나", char: "", card: "", persona: "" }; try { c = await readCard(userId, chatId); } catch (e) { if (/permission/i.test(String(e?.message))) throw e; warn("카드를 읽지 못함", e); }
-  const en = english(c.card); c.alt = [en[c.me], ...Object.entries(english(c.persona)).map((x) => x[1]), new RegExp(`${esc(first(c.me) || "나")}[가-힣 ]{0,20}[(（]([A-Z][A-Za-z'’-]{1,19})`).exec(`${c.persona}\n${c.card}`)?.[1]].filter(Boolean);
-  const isMe = (n) => same(n, c.me) || c.alt.some((x) => same(x, n)), out = castOf(c.card).filter((n) => !isMe(n)), add = (n) => { const k = Object.keys(en).find((x) => first(en[x]) === first(n) || same(x, n)) || str(n, 40); if (k && !isMe(k) && !/^(?:none|없음|나|사용자|\{\{user\}\})$/i.test(k) && !out.some((x) => same(x, k))) out.push(k); };
+  const en = english(c.card); c.alt = [en[c.me], ...((l) => { const hit = l.filter((x) => x.some((n) => same(n, c.me))); return hit.length ? hit : l.slice(0, 1); })(Object.entries(english(c.persona))).flat(), new RegExp(`${esc(first(c.me) || "나")}[가-힣 ]{0,20}[(（]([A-Z][A-Za-z'’-]{1,19})`).exec(`${c.persona}\n${c.card}`)?.[1]].filter(Boolean);
+  const isMe = (n) => same(n, c.me) || c.alt.some((x) => same(x, n)), out = castOf(c.card).filter((n) => !isMe(n)), add = (n) => { const k = Object.keys(en).find((x) => first(en[x]) === first(n) || same(x, n)) || str(n, 40); if (k && !isMe(k) && !list(c.others).some((x) => same(x, k) || same(x, n)) && !/^(?:none|없음|나|사용자|\{\{user\}\})$/i.test(k) && !out.some((x) => same(x, k))) out.push(k); };
   speakers(messages, c.me).slice(0, 20).forEach(add); list(mem?.people).forEach((p) => add(p.name)); if (!out.length && c.char) out.push(c.char);
   return { ...c, en, isMe, people: out.slice(0, 40) };
 }
@@ -488,16 +497,25 @@ function castOf(t) {
   return out.slice(0, 24);
 }
 const block = (n, extra) => ({ id: `${APP.short}-${n}`, name: n, content: "", role: "system", enabled: true, position: "pre_history", depth: 0, marker: null, isLocked: false, color: null, injectionTrigger: [], characterTagTrigger: [], group: null, categoryMode: null, ...extra });
+// 이 방을 누구로 플레이했는지는 지금 켜 둔 페르소나가 아니라 방에 남은 내 메시지로 정한다
+async function whoAmI(userId, chatId) {
+  const out = { id: undefined, others: [] }; let all = []; try { all = list((await spindle.personas.list({ limit: 200, userId }))?.data); } catch { return out; }
+  let mine = null; try { mine = [...list(await spindle.chat.getMessages(chatId, { tail: 120, light: true }))].reverse().find((m) => m.role === "user" && (m.name || m.extra?.persona_id)); } catch { return out; }
+  const it = mine && (all.find((p) => p.id === mine.extra?.persona_id) || all.find((p) => flat(p.name) === flat(mine.name)) || all.find((p) => same(p.name, mine.name))); if (it) out.id = it.id; const now = it?.name || mine?.name || "";
+  const names = (p) => { const t = String(p.description || ""), f = esc(first(p.name) || "\u0000"); return [p.name, new RegExp(`${f}[가-힣 ]{0,20}[(（]([A-Z][A-Za-z'’-]{1,19})`, "i").exec(t)?.[1], new RegExp(`([가-힣]{2,10})[가-힣 ]{0,20}[(（]${f}`, "i").exec(t)?.[1]].filter(Boolean).map((n) => str(n, 40)); };
+  if (now) { const self = it ? names(it) : [now]; out.others = all.filter((p) => p !== it && !self.some((n) => same(n, p.name))).flatMap(names).filter((n) => !self.some((x) => same(x, n))); } return out;
+}
 async function readCard(userId, chatId) {
-  const S = "<rp_split/>", base = await spindle.assemble({ chatId, generationType: "quiet", blocks: [block("me", { content: "<rp_me>{{user}}</rp_me>\n<rp_char>{{char}}</rp_char>" }), block("char", { marker: "char_description" }), block("lore", { marker: "world_info_before" }), block("lore2", { marker: "world_info_after" }), block("memory", { content: "{{loomSummary}}\n{{memories}}" }), block("split", { content: S }), block("persona", { marker: "persona_description" })] }, userId);
+  const mine = await whoAmI(userId, chatId);
+  const S = "<rp_split/>", base = await spindle.assemble({ chatId, ...(mine.id ? { personaId: mine.id } : {}), generationType: "quiet", blocks: [block("me", { content: "<rp_me>{{user}}</rp_me>\n<rp_char>{{char}}</rp_char>" }), block("char", { marker: "char_description" }), block("lore", { marker: "world_info_before" }), block("lore2", { marker: "world_info_after" }), block("memory", { content: "{{loomSummary}}\n{{memories}}" }), block("split", { content: S }), block("persona", { marker: "persona_description" })] }, userId);
   const all = list(base?.messages).filter((m) => typeof m.content === "string" && m.role === "system").map((m) => m.content.trim()).filter(Boolean).join("\n\n");
   const me = str(/<rp_me>([\s\S]*?)<\/rp_me>/.exec(all)?.[1], 40) || "나", char = str(/<rp_char>([\s\S]*?)<\/rp_char>/.exec(all)?.[1], 60);
-  const [card, persona = ""] = all.replace(/<rp_(me|char)>[\s\S]*?<\/rp_\1>\s*/g, "").split(S); return { me, char, card: card.trim(), persona: persona.trim() };
+  const [card, persona = ""] = all.replace(/<rp_(me|char)>[\s\S]*?<\/rp_\1>\s*/g, "").split(S); return { me, char, card: card.trim(), persona: persona.trim(), others: mine.others };
 }
 async function peopleOf(userId, chatId, messages, mem) {
   let c = { me: "나", char: "", card: "", persona: "" }; try { c = await readCard(userId, chatId); } catch (e) { if (/permission/i.test(String(e?.message))) throw e; warn("카드를 읽지 못함", e); }
-  const en = english(c.card); c.alt = [en[c.me], ...Object.entries(english(c.persona)).map((x) => x[1]), new RegExp(`${esc(first(c.me) || "나")}[가-힣 ]{0,20}[(（]([A-Z][A-Za-z'’-]{1,19})`).exec(`${c.persona}\n${c.card}`)?.[1]].filter(Boolean);
-  const isMe = (n) => same(n, c.me) || c.alt.some((x) => same(x, n)), out = castOf(c.card).filter((n) => !isMe(n)), add = (n) => { const k = Object.keys(en).find((x) => first(en[x]) === first(n) || same(x, n)) || str(n, 40); if (k && !isMe(k) && !/^(?:none|없음|나|사용자|\{\{user\}\})$/i.test(k) && !out.some((x) => same(x, k))) out.push(k); };
+  const en = english(c.card); c.alt = [en[c.me], ...((l) => { const hit = l.filter((x) => x.some((n) => same(n, c.me))); return hit.length ? hit : l.slice(0, 1); })(Object.entries(english(c.persona))).flat(), new RegExp(`${esc(first(c.me) || "나")}[가-힣 ]{0,20}[(（]([A-Z][A-Za-z'’-]{1,19})`).exec(`${c.persona}\n${c.card}`)?.[1]].filter(Boolean);
+  const isMe = (n) => same(n, c.me) || c.alt.some((x) => same(x, n)), out = castOf(c.card).filter((n) => !isMe(n)), add = (n) => { const k = Object.keys(en).find((x) => first(en[x]) === first(n) || same(x, n)) || str(n, 40); if (k && !isMe(k) && !list(c.others).some((x) => same(x, k) || same(x, n)) && !/^(?:none|없음|나|사용자|\{\{user\}\})$/i.test(k) && !out.some((x) => same(x, k))) out.push(k); };
   speakers(messages, c.me).slice(0, 20).forEach(add); list(mem?.people).forEach((p) => add(p.name)); if (!out.length && c.char) out.push(c.char);
   return { ...c, en, isMe, people: out.slice(0, 40) };
 }
@@ -864,16 +882,25 @@ function castOf(t) {
   return out.slice(0, 24);
 }
 const block = (n, extra) => ({ id: `${APP.short}-${n}`, name: n, content: "", role: "system", enabled: true, position: "pre_history", depth: 0, marker: null, isLocked: false, color: null, injectionTrigger: [], characterTagTrigger: [], group: null, categoryMode: null, ...extra });
+// 이 방을 누구로 플레이했는지는 지금 켜 둔 페르소나가 아니라 방에 남은 내 메시지로 정한다
+async function whoAmI(userId, chatId) {
+  const out = { id: undefined, others: [] }; let all = []; try { all = list((await spindle.personas.list({ limit: 200, userId }))?.data); } catch { return out; }
+  let mine = null; try { mine = [...list(await spindle.chat.getMessages(chatId, { tail: 120, light: true }))].reverse().find((m) => m.role === "user" && (m.name || m.extra?.persona_id)); } catch { return out; }
+  const it = mine && (all.find((p) => p.id === mine.extra?.persona_id) || all.find((p) => flat(p.name) === flat(mine.name)) || all.find((p) => same(p.name, mine.name))); if (it) out.id = it.id; const now = it?.name || mine?.name || "";
+  const names = (p) => { const t = String(p.description || ""), f = esc(first(p.name) || "\u0000"); return [p.name, new RegExp(`${f}[가-힣 ]{0,20}[(（]([A-Z][A-Za-z'’-]{1,19})`, "i").exec(t)?.[1], new RegExp(`([가-힣]{2,10})[가-힣 ]{0,20}[(（]${f}`, "i").exec(t)?.[1]].filter(Boolean).map((n) => str(n, 40)); };
+  if (now) { const self = it ? names(it) : [now]; out.others = all.filter((p) => p !== it && !self.some((n) => same(n, p.name))).flatMap(names).filter((n) => !self.some((x) => same(x, n))); } return out;
+}
 async function readCard(userId, chatId) {
-  const S = "<rp_split/>", base = await spindle.assemble({ chatId, generationType: "quiet", blocks: [block("me", { content: "<rp_me>{{user}}</rp_me>\n<rp_char>{{char}}</rp_char>" }), block("char", { marker: "char_description" }), block("lore", { marker: "world_info_before" }), block("lore2", { marker: "world_info_after" }), block("memory", { content: "{{loomSummary}}\n{{memories}}" }), block("split", { content: S }), block("persona", { marker: "persona_description" })] }, userId);
+  const mine = await whoAmI(userId, chatId);
+  const S = "<rp_split/>", base = await spindle.assemble({ chatId, ...(mine.id ? { personaId: mine.id } : {}), generationType: "quiet", blocks: [block("me", { content: "<rp_me>{{user}}</rp_me>\n<rp_char>{{char}}</rp_char>" }), block("char", { marker: "char_description" }), block("lore", { marker: "world_info_before" }), block("lore2", { marker: "world_info_after" }), block("memory", { content: "{{loomSummary}}\n{{memories}}" }), block("split", { content: S }), block("persona", { marker: "persona_description" })] }, userId);
   const all = list(base?.messages).filter((m) => typeof m.content === "string" && m.role === "system").map((m) => m.content.trim()).filter(Boolean).join("\n\n");
   const me = str(/<rp_me>([\s\S]*?)<\/rp_me>/.exec(all)?.[1], 40) || "나", char = str(/<rp_char>([\s\S]*?)<\/rp_char>/.exec(all)?.[1], 60);
-  const [card, persona = ""] = all.replace(/<rp_(me|char)>[\s\S]*?<\/rp_\1>\s*/g, "").split(S); return { me, char, card: card.trim(), persona: persona.trim() };
+  const [card, persona = ""] = all.replace(/<rp_(me|char)>[\s\S]*?<\/rp_\1>\s*/g, "").split(S); return { me, char, card: card.trim(), persona: persona.trim(), others: mine.others };
 }
 async function peopleOf(userId, chatId, messages, mem) {
   let c = { me: "나", char: "", card: "", persona: "" }; try { c = await readCard(userId, chatId); } catch (e) { if (/permission/i.test(String(e?.message))) throw e; warn("카드를 읽지 못함", e); }
-  const en = english(c.card); c.alt = [en[c.me], ...Object.entries(english(c.persona)).map((x) => x[1]), new RegExp(`${esc(first(c.me) || "나")}[가-힣 ]{0,20}[(（]([A-Z][A-Za-z'’-]{1,19})`).exec(`${c.persona}\n${c.card}`)?.[1]].filter(Boolean);
-  const isMe = (n) => same(n, c.me) || c.alt.some((x) => same(x, n)), out = castOf(c.card).filter((n) => !isMe(n)), add = (n) => { const k = Object.keys(en).find((x) => first(en[x]) === first(n) || same(x, n)) || str(n, 40); if (k && !isMe(k) && !/^(?:none|없음|나|사용자|\{\{user\}\})$/i.test(k) && !out.some((x) => same(x, k))) out.push(k); };
+  const en = english(c.card); c.alt = [en[c.me], ...((l) => { const hit = l.filter((x) => x.some((n) => same(n, c.me))); return hit.length ? hit : l.slice(0, 1); })(Object.entries(english(c.persona))).flat(), new RegExp(`${esc(first(c.me) || "나")}[가-힣 ]{0,20}[(（]([A-Z][A-Za-z'’-]{1,19})`).exec(`${c.persona}\n${c.card}`)?.[1]].filter(Boolean);
+  const isMe = (n) => same(n, c.me) || c.alt.some((x) => same(x, n)), out = castOf(c.card).filter((n) => !isMe(n)), add = (n) => { const k = Object.keys(en).find((x) => first(en[x]) === first(n) || same(x, n)) || str(n, 40); if (k && !isMe(k) && !list(c.others).some((x) => same(x, k) || same(x, n)) && !/^(?:none|없음|나|사용자|\{\{user\}\})$/i.test(k) && !out.some((x) => same(x, k))) out.push(k); };
   speakers(messages, c.me).slice(0, 20).forEach(add); list(mem?.people).forEach((p) => add(p.name)); if (!out.length && c.char) out.push(c.char);
   return { ...c, en, isMe, people: out.slice(0, 40) };
 }
@@ -1240,16 +1267,25 @@ function castOf(t) {
   return out.slice(0, 24);
 }
 const block = (n, extra) => ({ id: `${APP.short}-${n}`, name: n, content: "", role: "system", enabled: true, position: "pre_history", depth: 0, marker: null, isLocked: false, color: null, injectionTrigger: [], characterTagTrigger: [], group: null, categoryMode: null, ...extra });
+// 이 방을 누구로 플레이했는지는 지금 켜 둔 페르소나가 아니라 방에 남은 내 메시지로 정한다
+async function whoAmI(userId, chatId) {
+  const out = { id: undefined, others: [] }; let all = []; try { all = list((await spindle.personas.list({ limit: 200, userId }))?.data); } catch { return out; }
+  let mine = null; try { mine = [...list(await spindle.chat.getMessages(chatId, { tail: 120, light: true }))].reverse().find((m) => m.role === "user" && (m.name || m.extra?.persona_id)); } catch { return out; }
+  const it = mine && (all.find((p) => p.id === mine.extra?.persona_id) || all.find((p) => flat(p.name) === flat(mine.name)) || all.find((p) => same(p.name, mine.name))); if (it) out.id = it.id; const now = it?.name || mine?.name || "";
+  const names = (p) => { const t = String(p.description || ""), f = esc(first(p.name) || "\u0000"); return [p.name, new RegExp(`${f}[가-힣 ]{0,20}[(（]([A-Z][A-Za-z'’-]{1,19})`, "i").exec(t)?.[1], new RegExp(`([가-힣]{2,10})[가-힣 ]{0,20}[(（]${f}`, "i").exec(t)?.[1]].filter(Boolean).map((n) => str(n, 40)); };
+  if (now) { const self = it ? names(it) : [now]; out.others = all.filter((p) => p !== it && !self.some((n) => same(n, p.name))).flatMap(names).filter((n) => !self.some((x) => same(x, n))); } return out;
+}
 async function readCard(userId, chatId) {
-  const S = "<rp_split/>", base = await spindle.assemble({ chatId, generationType: "quiet", blocks: [block("me", { content: "<rp_me>{{user}}</rp_me>\n<rp_char>{{char}}</rp_char>" }), block("char", { marker: "char_description" }), block("lore", { marker: "world_info_before" }), block("lore2", { marker: "world_info_after" }), block("memory", { content: "{{loomSummary}}\n{{memories}}" }), block("split", { content: S }), block("persona", { marker: "persona_description" })] }, userId);
+  const mine = await whoAmI(userId, chatId);
+  const S = "<rp_split/>", base = await spindle.assemble({ chatId, ...(mine.id ? { personaId: mine.id } : {}), generationType: "quiet", blocks: [block("me", { content: "<rp_me>{{user}}</rp_me>\n<rp_char>{{char}}</rp_char>" }), block("char", { marker: "char_description" }), block("lore", { marker: "world_info_before" }), block("lore2", { marker: "world_info_after" }), block("memory", { content: "{{loomSummary}}\n{{memories}}" }), block("split", { content: S }), block("persona", { marker: "persona_description" })] }, userId);
   const all = list(base?.messages).filter((m) => typeof m.content === "string" && m.role === "system").map((m) => m.content.trim()).filter(Boolean).join("\n\n");
   const me = str(/<rp_me>([\s\S]*?)<\/rp_me>/.exec(all)?.[1], 40) || "나", char = str(/<rp_char>([\s\S]*?)<\/rp_char>/.exec(all)?.[1], 60);
-  const [card, persona = ""] = all.replace(/<rp_(me|char)>[\s\S]*?<\/rp_\1>\s*/g, "").split(S); return { me, char, card: card.trim(), persona: persona.trim() };
+  const [card, persona = ""] = all.replace(/<rp_(me|char)>[\s\S]*?<\/rp_\1>\s*/g, "").split(S); return { me, char, card: card.trim(), persona: persona.trim(), others: mine.others };
 }
 async function peopleOf(userId, chatId, messages, mem) {
   let c = { me: "나", char: "", card: "", persona: "" }; try { c = await readCard(userId, chatId); } catch (e) { if (/permission/i.test(String(e?.message))) throw e; warn("카드를 읽지 못함", e); }
-  const en = english(c.card); c.alt = [en[c.me], ...Object.entries(english(c.persona)).map((x) => x[1]), new RegExp(`${esc(first(c.me) || "나")}[가-힣 ]{0,20}[(（]([A-Z][A-Za-z'’-]{1,19})`).exec(`${c.persona}\n${c.card}`)?.[1]].filter(Boolean);
-  const isMe = (n) => same(n, c.me) || c.alt.some((x) => same(x, n)), out = castOf(c.card).filter((n) => !isMe(n)), add = (n) => { const k = Object.keys(en).find((x) => first(en[x]) === first(n) || same(x, n)) || str(n, 40); if (k && !isMe(k) && !/^(?:none|없음|나|사용자|\{\{user\}\})$/i.test(k) && !out.some((x) => same(x, k))) out.push(k); };
+  const en = english(c.card); c.alt = [en[c.me], ...((l) => { const hit = l.filter((x) => x.some((n) => same(n, c.me))); return hit.length ? hit : l.slice(0, 1); })(Object.entries(english(c.persona))).flat(), new RegExp(`${esc(first(c.me) || "나")}[가-힣 ]{0,20}[(（]([A-Z][A-Za-z'’-]{1,19})`).exec(`${c.persona}\n${c.card}`)?.[1]].filter(Boolean);
+  const isMe = (n) => same(n, c.me) || c.alt.some((x) => same(x, n)), out = castOf(c.card).filter((n) => !isMe(n)), add = (n) => { const k = Object.keys(en).find((x) => first(en[x]) === first(n) || same(x, n)) || str(n, 40); if (k && !isMe(k) && !list(c.others).some((x) => same(x, k) || same(x, n)) && !/^(?:none|없음|나|사용자|\{\{user\}\})$/i.test(k) && !out.some((x) => same(x, k))) out.push(k); };
   speakers(messages, c.me).slice(0, 20).forEach(add); list(mem?.people).forEach((p) => add(p.name)); if (!out.length && c.char) out.push(c.char);
   return { ...c, en, isMe, people: out.slice(0, 40) };
 }
@@ -1463,11 +1499,18 @@ APP.sync = async (u, c, r) => {
   const put1 = (a, b, body, kind, src, at) => { a = fix(a); b = fix(b); if (!a || !b || same(a, b)) return; const k = pair(a, b); if (d.cut.includes(k)) return; let e = d.edges.find((x) => pair(x.a, x.b) === k);
     if (!e) { e = { id: uid(), a, b, dir: "both", kind: kind || guess(body), text: body, start: "", ab: "", ba: "", pub: "", truth: "", lock: false, src, hist: [], msg: "" }; e.hist.push(snap(e, at || turn, when)); d.edges.push(e); n++; }
     else if (!e.lock && e.src === src && body && flat(e.text) !== flat(body)) { e.text = body; e.kind = kind || guess(body); e.hist.push(snap(e, at || turn, when)); n++; } };
+  for (const e of d.edges) for (const [k, o] of [["a", "b"], ["b", "a"]]) if (e[k] !== r.me && r.isMe(e[k]) && !r.isMe(e[o])) { e[k] = r.me; n++; }
   for (const x of r.mem.relations) put1(x.a, x.b, x.text, "", "mem", x.turn);
   const cx = await cortex(u, c); if (cx) for (const x of cx.relations) { if (!d.edges.some((e) => pair(e.a, e.b) === pair(fix(x.a), fix(x.b)) && e.src !== "cortex")) { const t = Object.entries(TYPES).find(([k]) => x.type.toLowerCase().includes(k))?.[1]; put1(x.a, x.b, x.text || t || "기억 그래프에 이어져 있는 사이", t, "cortex"); } }
   r.cortex = !!cx; if (n) await put(u, c, d);
 };
-APP.room = async (_u, _c, r) => ({ cortex: r.cortex === true, hearts: Object.fromEntries(r.mem.people.filter((p) => p.heart).map((p) => [r.people.find((x) => same(x, p.name)) || p.name, p.heart])) });
+// 지도에는 작품의 주요 인물만 올린다. 가족과 지나가는 사람은 ‘인물’ 목록에서 켤 수 있다
+const PASSING = /^(?:바텐더|웨이터|웨이트리스|종업원|점원|직원|기사|운전기사|택시 ?기사|경호원|보안요원|경비|경비원|비서|집사|하녀|시녀|시종|간호사|의사|교수|조교|심판|기자|사회자|안내원|승무원|손님|행인|남자|여자|남학생|여학생|학생|선배|후배|친구|아이|소년|소녀|노인|아저씨|아주머니|할머니|할아버지|엄마|아빠|어머니|아버지|오빠|언니|누나|형|동생|bartender|waiter|waitress|clerk|driver|guard|man|woman|stranger)[ \t]*[0-9A-Za-z]?$/i;
+async function mainOf(u, c, r) {
+  const real = r.people.filter((n) => !PASSING.test(String(n).trim())), cast = castOf(r.card); let shot = []; try { shot = Object.keys(await artMap(u, c, r.characterId)).map((k) => k.split(":")[0]); } catch { /* 사진 없이 고른다 */ }
+  const main = real.filter((n) => cast.some((x) => same(x, n)) || shot.some((x) => same(x, n))); return main.length > 1 ? main : real;
+}
+APP.room = async (u, c, r) => ({ main: await mainOf(u, c, r), others: list(r.others), cortex: r.cortex === true, hearts: Object.fromEntries(r.mem.people.filter((p) => p.heart).map((p) => [r.people.find((x) => same(x, p.name)) || p.name, p.heart])) });
 const F = { text: 900, start: 500, ab: 400, ba: 400, pub: 400, truth: 400 };
 function fill(e, v) { for (const [k, n] of Object.entries(F)) if (typeof v[k] === "string") e[k] = text(v[k], n); if (KINDS.includes(v.kind) || (typeof v.kind === "string" && v.kind.trim())) e.kind = str(v.kind, 16); if (["both", "ab", "ba"].includes(v.dir)) e.dir = v.dir; }
 const nowOf = async (c) => { const all = await readAll(c), s = [...all].reverse().map((m) => statusOf(m.content)).find(Boolean); return { turn: turnsOf(all).length, when: [s?.date, s?.time].filter(Boolean).join(" ") }; };
@@ -1478,7 +1521,7 @@ on("edge", async (msg, u, c) => {
 });
 on("lock", async (msg, u, c) => { const d = await db(u, c), e = d.edges.find((x) => x.id === msg.id); if (e) { e.lock = msg.on === true; await put(u, c, d); await pushState(u, c); } });
 on("cut", async (msg, u, c) => { const d = await db(u, c), e = d.edges.find((x) => x.id === msg.id); if (!e) return; if (e.lock) throw new Error("잠긴 관계예요. 먼저 자물쇠를 풀어 주세요."); d.edges = d.edges.filter((x) => x !== e); d.cut.push(pair(e.a, e.b)); await put(u, c, d); await pushState(u, c, { toast: "선을 지웠어요. 다시 이으려면 ‘관계 잇기’를 눌러 주세요." }); });
-on("pos", async (msg, u, c) => { const d = await db(u, c); for (const [k, p] of Object.entries(obj(msg.pos))) if (Number.isFinite(p?.x) && Number.isFinite(p?.y)) d.pos[str(k, 40)] = { x: Math.round(p.x), y: Math.round(p.y) }; if (typeof msg.center === "string") d.center = str(msg.center, 40); await put(u, c, d); });
+on("pos", async (msg, u, c) => { const d = await db(u, c); if (msg.reset === true) d.pos = {}; for (const [k, p] of Object.entries(obj(msg.pos))) if (Number.isFinite(p?.x) && Number.isFinite(p?.y)) d.pos[str(k, 40)] = { x: Math.round(p.x), y: Math.round(p.y) }; if (typeof msg.center === "string") d.center = str(msg.center, 40); await put(u, c, d); });
 on("node", async (msg, u, c) => { const d = await db(u, c), n = str(msg.name, 40); if (!n) return; if (msg.k === "hide") d.hide = d.hide.includes(n) ? d.hide.filter((x) => x !== n) : [...d.hide, n]; if (msg.k === "add" && !d.added.includes(n)) d.added.push(n); if (msg.k === "drop") d.added = d.added.filter((x) => x !== n); await put(u, c, d); await pushState(u, c); });
 on("deep", async (msg, u, c) => job(u, c, `deep:${msg.id}`, async () => {
   const d = await db(u, c), e = d.edges.find((x) => x.id === msg.id); if (!e) return; const all = await readAll(c), mem = await load(u, memFile(c), emptyMem), r = await peopleOf(u, c, all, mem), en = (n) => r.en[n] || (r.isMe(n) ? r.alt[0] : "") || n, hit = all.filter((m) => { const t = plain(m.content), has = (n) => t.includes(short(n)) || t.toLowerCase().includes(short(en(n))) || (r.isMe(n) && m.role === "user"); return has(e.a) && has(e.b); });
@@ -1593,16 +1636,25 @@ function castOf(t) {
   return out.slice(0, 24);
 }
 const block = (n, extra) => ({ id: `${APP.short}-${n}`, name: n, content: "", role: "system", enabled: true, position: "pre_history", depth: 0, marker: null, isLocked: false, color: null, injectionTrigger: [], characterTagTrigger: [], group: null, categoryMode: null, ...extra });
+// 이 방을 누구로 플레이했는지는 지금 켜 둔 페르소나가 아니라 방에 남은 내 메시지로 정한다
+async function whoAmI(userId, chatId) {
+  const out = { id: undefined, others: [] }; let all = []; try { all = list((await spindle.personas.list({ limit: 200, userId }))?.data); } catch { return out; }
+  let mine = null; try { mine = [...list(await spindle.chat.getMessages(chatId, { tail: 120, light: true }))].reverse().find((m) => m.role === "user" && (m.name || m.extra?.persona_id)); } catch { return out; }
+  const it = mine && (all.find((p) => p.id === mine.extra?.persona_id) || all.find((p) => flat(p.name) === flat(mine.name)) || all.find((p) => same(p.name, mine.name))); if (it) out.id = it.id; const now = it?.name || mine?.name || "";
+  const names = (p) => { const t = String(p.description || ""), f = esc(first(p.name) || "\u0000"); return [p.name, new RegExp(`${f}[가-힣 ]{0,20}[(（]([A-Z][A-Za-z'’-]{1,19})`, "i").exec(t)?.[1], new RegExp(`([가-힣]{2,10})[가-힣 ]{0,20}[(（]${f}`, "i").exec(t)?.[1]].filter(Boolean).map((n) => str(n, 40)); };
+  if (now) { const self = it ? names(it) : [now]; out.others = all.filter((p) => p !== it && !self.some((n) => same(n, p.name))).flatMap(names).filter((n) => !self.some((x) => same(x, n))); } return out;
+}
 async function readCard(userId, chatId) {
-  const S = "<rp_split/>", base = await spindle.assemble({ chatId, generationType: "quiet", blocks: [block("me", { content: "<rp_me>{{user}}</rp_me>\n<rp_char>{{char}}</rp_char>" }), block("char", { marker: "char_description" }), block("lore", { marker: "world_info_before" }), block("lore2", { marker: "world_info_after" }), block("memory", { content: "{{loomSummary}}\n{{memories}}" }), block("split", { content: S }), block("persona", { marker: "persona_description" })] }, userId);
+  const mine = await whoAmI(userId, chatId);
+  const S = "<rp_split/>", base = await spindle.assemble({ chatId, ...(mine.id ? { personaId: mine.id } : {}), generationType: "quiet", blocks: [block("me", { content: "<rp_me>{{user}}</rp_me>\n<rp_char>{{char}}</rp_char>" }), block("char", { marker: "char_description" }), block("lore", { marker: "world_info_before" }), block("lore2", { marker: "world_info_after" }), block("memory", { content: "{{loomSummary}}\n{{memories}}" }), block("split", { content: S }), block("persona", { marker: "persona_description" })] }, userId);
   const all = list(base?.messages).filter((m) => typeof m.content === "string" && m.role === "system").map((m) => m.content.trim()).filter(Boolean).join("\n\n");
   const me = str(/<rp_me>([\s\S]*?)<\/rp_me>/.exec(all)?.[1], 40) || "나", char = str(/<rp_char>([\s\S]*?)<\/rp_char>/.exec(all)?.[1], 60);
-  const [card, persona = ""] = all.replace(/<rp_(me|char)>[\s\S]*?<\/rp_\1>\s*/g, "").split(S); return { me, char, card: card.trim(), persona: persona.trim() };
+  const [card, persona = ""] = all.replace(/<rp_(me|char)>[\s\S]*?<\/rp_\1>\s*/g, "").split(S); return { me, char, card: card.trim(), persona: persona.trim(), others: mine.others };
 }
 async function peopleOf(userId, chatId, messages, mem) {
   let c = { me: "나", char: "", card: "", persona: "" }; try { c = await readCard(userId, chatId); } catch (e) { if (/permission/i.test(String(e?.message))) throw e; warn("카드를 읽지 못함", e); }
-  const en = english(c.card); c.alt = [en[c.me], ...Object.entries(english(c.persona)).map((x) => x[1]), new RegExp(`${esc(first(c.me) || "나")}[가-힣 ]{0,20}[(（]([A-Z][A-Za-z'’-]{1,19})`).exec(`${c.persona}\n${c.card}`)?.[1]].filter(Boolean);
-  const isMe = (n) => same(n, c.me) || c.alt.some((x) => same(x, n)), out = castOf(c.card).filter((n) => !isMe(n)), add = (n) => { const k = Object.keys(en).find((x) => first(en[x]) === first(n) || same(x, n)) || str(n, 40); if (k && !isMe(k) && !/^(?:none|없음|나|사용자|\{\{user\}\})$/i.test(k) && !out.some((x) => same(x, k))) out.push(k); };
+  const en = english(c.card); c.alt = [en[c.me], ...((l) => { const hit = l.filter((x) => x.some((n) => same(n, c.me))); return hit.length ? hit : l.slice(0, 1); })(Object.entries(english(c.persona))).flat(), new RegExp(`${esc(first(c.me) || "나")}[가-힣 ]{0,20}[(（]([A-Z][A-Za-z'’-]{1,19})`).exec(`${c.persona}\n${c.card}`)?.[1]].filter(Boolean);
+  const isMe = (n) => same(n, c.me) || c.alt.some((x) => same(x, n)), out = castOf(c.card).filter((n) => !isMe(n)), add = (n) => { const k = Object.keys(en).find((x) => first(en[x]) === first(n) || same(x, n)) || str(n, 40); if (k && !isMe(k) && !list(c.others).some((x) => same(x, k) || same(x, n)) && !/^(?:none|없음|나|사용자|\{\{user\}\})$/i.test(k) && !out.some((x) => same(x, k))) out.push(k); };
   speakers(messages, c.me).slice(0, 20).forEach(add); list(mem?.people).forEach((p) => add(p.name)); if (!out.length && c.char) out.push(c.char);
   return { ...c, en, isMe, people: out.slice(0, 40) };
 }
@@ -1958,16 +2010,25 @@ function castOf(t) {
   return out.slice(0, 24);
 }
 const block = (n, extra) => ({ id: `${APP.short}-${n}`, name: n, content: "", role: "system", enabled: true, position: "pre_history", depth: 0, marker: null, isLocked: false, color: null, injectionTrigger: [], characterTagTrigger: [], group: null, categoryMode: null, ...extra });
+// 이 방을 누구로 플레이했는지는 지금 켜 둔 페르소나가 아니라 방에 남은 내 메시지로 정한다
+async function whoAmI(userId, chatId) {
+  const out = { id: undefined, others: [] }; let all = []; try { all = list((await spindle.personas.list({ limit: 200, userId }))?.data); } catch { return out; }
+  let mine = null; try { mine = [...list(await spindle.chat.getMessages(chatId, { tail: 120, light: true }))].reverse().find((m) => m.role === "user" && (m.name || m.extra?.persona_id)); } catch { return out; }
+  const it = mine && (all.find((p) => p.id === mine.extra?.persona_id) || all.find((p) => flat(p.name) === flat(mine.name)) || all.find((p) => same(p.name, mine.name))); if (it) out.id = it.id; const now = it?.name || mine?.name || "";
+  const names = (p) => { const t = String(p.description || ""), f = esc(first(p.name) || "\u0000"); return [p.name, new RegExp(`${f}[가-힣 ]{0,20}[(（]([A-Z][A-Za-z'’-]{1,19})`, "i").exec(t)?.[1], new RegExp(`([가-힣]{2,10})[가-힣 ]{0,20}[(（]${f}`, "i").exec(t)?.[1]].filter(Boolean).map((n) => str(n, 40)); };
+  if (now) { const self = it ? names(it) : [now]; out.others = all.filter((p) => p !== it && !self.some((n) => same(n, p.name))).flatMap(names).filter((n) => !self.some((x) => same(x, n))); } return out;
+}
 async function readCard(userId, chatId) {
-  const S = "<rp_split/>", base = await spindle.assemble({ chatId, generationType: "quiet", blocks: [block("me", { content: "<rp_me>{{user}}</rp_me>\n<rp_char>{{char}}</rp_char>" }), block("char", { marker: "char_description" }), block("lore", { marker: "world_info_before" }), block("lore2", { marker: "world_info_after" }), block("memory", { content: "{{loomSummary}}\n{{memories}}" }), block("split", { content: S }), block("persona", { marker: "persona_description" })] }, userId);
+  const mine = await whoAmI(userId, chatId);
+  const S = "<rp_split/>", base = await spindle.assemble({ chatId, ...(mine.id ? { personaId: mine.id } : {}), generationType: "quiet", blocks: [block("me", { content: "<rp_me>{{user}}</rp_me>\n<rp_char>{{char}}</rp_char>" }), block("char", { marker: "char_description" }), block("lore", { marker: "world_info_before" }), block("lore2", { marker: "world_info_after" }), block("memory", { content: "{{loomSummary}}\n{{memories}}" }), block("split", { content: S }), block("persona", { marker: "persona_description" })] }, userId);
   const all = list(base?.messages).filter((m) => typeof m.content === "string" && m.role === "system").map((m) => m.content.trim()).filter(Boolean).join("\n\n");
   const me = str(/<rp_me>([\s\S]*?)<\/rp_me>/.exec(all)?.[1], 40) || "나", char = str(/<rp_char>([\s\S]*?)<\/rp_char>/.exec(all)?.[1], 60);
-  const [card, persona = ""] = all.replace(/<rp_(me|char)>[\s\S]*?<\/rp_\1>\s*/g, "").split(S); return { me, char, card: card.trim(), persona: persona.trim() };
+  const [card, persona = ""] = all.replace(/<rp_(me|char)>[\s\S]*?<\/rp_\1>\s*/g, "").split(S); return { me, char, card: card.trim(), persona: persona.trim(), others: mine.others };
 }
 async function peopleOf(userId, chatId, messages, mem) {
   let c = { me: "나", char: "", card: "", persona: "" }; try { c = await readCard(userId, chatId); } catch (e) { if (/permission/i.test(String(e?.message))) throw e; warn("카드를 읽지 못함", e); }
-  const en = english(c.card); c.alt = [en[c.me], ...Object.entries(english(c.persona)).map((x) => x[1]), new RegExp(`${esc(first(c.me) || "나")}[가-힣 ]{0,20}[(（]([A-Z][A-Za-z'’-]{1,19})`).exec(`${c.persona}\n${c.card}`)?.[1]].filter(Boolean);
-  const isMe = (n) => same(n, c.me) || c.alt.some((x) => same(x, n)), out = castOf(c.card).filter((n) => !isMe(n)), add = (n) => { const k = Object.keys(en).find((x) => first(en[x]) === first(n) || same(x, n)) || str(n, 40); if (k && !isMe(k) && !/^(?:none|없음|나|사용자|\{\{user\}\})$/i.test(k) && !out.some((x) => same(x, k))) out.push(k); };
+  const en = english(c.card); c.alt = [en[c.me], ...((l) => { const hit = l.filter((x) => x.some((n) => same(n, c.me))); return hit.length ? hit : l.slice(0, 1); })(Object.entries(english(c.persona))).flat(), new RegExp(`${esc(first(c.me) || "나")}[가-힣 ]{0,20}[(（]([A-Z][A-Za-z'’-]{1,19})`).exec(`${c.persona}\n${c.card}`)?.[1]].filter(Boolean);
+  const isMe = (n) => same(n, c.me) || c.alt.some((x) => same(x, n)), out = castOf(c.card).filter((n) => !isMe(n)), add = (n) => { const k = Object.keys(en).find((x) => first(en[x]) === first(n) || same(x, n)) || str(n, 40); if (k && !isMe(k) && !list(c.others).some((x) => same(x, k) || same(x, n)) && !/^(?:none|없음|나|사용자|\{\{user\}\})$/i.test(k) && !out.some((x) => same(x, k))) out.push(k); };
   speakers(messages, c.me).slice(0, 20).forEach(add); list(mem?.people).forEach((p) => add(p.name)); if (!out.length && c.char) out.push(c.char);
   return { ...c, en, isMe, people: out.slice(0, 40) };
 }
@@ -2322,16 +2383,25 @@ function castOf(t) {
   return out.slice(0, 24);
 }
 const block = (n, extra) => ({ id: `${APP.short}-${n}`, name: n, content: "", role: "system", enabled: true, position: "pre_history", depth: 0, marker: null, isLocked: false, color: null, injectionTrigger: [], characterTagTrigger: [], group: null, categoryMode: null, ...extra });
+// 이 방을 누구로 플레이했는지는 지금 켜 둔 페르소나가 아니라 방에 남은 내 메시지로 정한다
+async function whoAmI(userId, chatId) {
+  const out = { id: undefined, others: [] }; let all = []; try { all = list((await spindle.personas.list({ limit: 200, userId }))?.data); } catch { return out; }
+  let mine = null; try { mine = [...list(await spindle.chat.getMessages(chatId, { tail: 120, light: true }))].reverse().find((m) => m.role === "user" && (m.name || m.extra?.persona_id)); } catch { return out; }
+  const it = mine && (all.find((p) => p.id === mine.extra?.persona_id) || all.find((p) => flat(p.name) === flat(mine.name)) || all.find((p) => same(p.name, mine.name))); if (it) out.id = it.id; const now = it?.name || mine?.name || "";
+  const names = (p) => { const t = String(p.description || ""), f = esc(first(p.name) || "\u0000"); return [p.name, new RegExp(`${f}[가-힣 ]{0,20}[(（]([A-Z][A-Za-z'’-]{1,19})`, "i").exec(t)?.[1], new RegExp(`([가-힣]{2,10})[가-힣 ]{0,20}[(（]${f}`, "i").exec(t)?.[1]].filter(Boolean).map((n) => str(n, 40)); };
+  if (now) { const self = it ? names(it) : [now]; out.others = all.filter((p) => p !== it && !self.some((n) => same(n, p.name))).flatMap(names).filter((n) => !self.some((x) => same(x, n))); } return out;
+}
 async function readCard(userId, chatId) {
-  const S = "<rp_split/>", base = await spindle.assemble({ chatId, generationType: "quiet", blocks: [block("me", { content: "<rp_me>{{user}}</rp_me>\n<rp_char>{{char}}</rp_char>" }), block("char", { marker: "char_description" }), block("lore", { marker: "world_info_before" }), block("lore2", { marker: "world_info_after" }), block("memory", { content: "{{loomSummary}}\n{{memories}}" }), block("split", { content: S }), block("persona", { marker: "persona_description" })] }, userId);
+  const mine = await whoAmI(userId, chatId);
+  const S = "<rp_split/>", base = await spindle.assemble({ chatId, ...(mine.id ? { personaId: mine.id } : {}), generationType: "quiet", blocks: [block("me", { content: "<rp_me>{{user}}</rp_me>\n<rp_char>{{char}}</rp_char>" }), block("char", { marker: "char_description" }), block("lore", { marker: "world_info_before" }), block("lore2", { marker: "world_info_after" }), block("memory", { content: "{{loomSummary}}\n{{memories}}" }), block("split", { content: S }), block("persona", { marker: "persona_description" })] }, userId);
   const all = list(base?.messages).filter((m) => typeof m.content === "string" && m.role === "system").map((m) => m.content.trim()).filter(Boolean).join("\n\n");
   const me = str(/<rp_me>([\s\S]*?)<\/rp_me>/.exec(all)?.[1], 40) || "나", char = str(/<rp_char>([\s\S]*?)<\/rp_char>/.exec(all)?.[1], 60);
-  const [card, persona = ""] = all.replace(/<rp_(me|char)>[\s\S]*?<\/rp_\1>\s*/g, "").split(S); return { me, char, card: card.trim(), persona: persona.trim() };
+  const [card, persona = ""] = all.replace(/<rp_(me|char)>[\s\S]*?<\/rp_\1>\s*/g, "").split(S); return { me, char, card: card.trim(), persona: persona.trim(), others: mine.others };
 }
 async function peopleOf(userId, chatId, messages, mem) {
   let c = { me: "나", char: "", card: "", persona: "" }; try { c = await readCard(userId, chatId); } catch (e) { if (/permission/i.test(String(e?.message))) throw e; warn("카드를 읽지 못함", e); }
-  const en = english(c.card); c.alt = [en[c.me], ...Object.entries(english(c.persona)).map((x) => x[1]), new RegExp(`${esc(first(c.me) || "나")}[가-힣 ]{0,20}[(（]([A-Z][A-Za-z'’-]{1,19})`).exec(`${c.persona}\n${c.card}`)?.[1]].filter(Boolean);
-  const isMe = (n) => same(n, c.me) || c.alt.some((x) => same(x, n)), out = castOf(c.card).filter((n) => !isMe(n)), add = (n) => { const k = Object.keys(en).find((x) => first(en[x]) === first(n) || same(x, n)) || str(n, 40); if (k && !isMe(k) && !/^(?:none|없음|나|사용자|\{\{user\}\})$/i.test(k) && !out.some((x) => same(x, k))) out.push(k); };
+  const en = english(c.card); c.alt = [en[c.me], ...((l) => { const hit = l.filter((x) => x.some((n) => same(n, c.me))); return hit.length ? hit : l.slice(0, 1); })(Object.entries(english(c.persona))).flat(), new RegExp(`${esc(first(c.me) || "나")}[가-힣 ]{0,20}[(（]([A-Z][A-Za-z'’-]{1,19})`).exec(`${c.persona}\n${c.card}`)?.[1]].filter(Boolean);
+  const isMe = (n) => same(n, c.me) || c.alt.some((x) => same(x, n)), out = castOf(c.card).filter((n) => !isMe(n)), add = (n) => { const k = Object.keys(en).find((x) => first(en[x]) === first(n) || same(x, n)) || str(n, 40); if (k && !isMe(k) && !list(c.others).some((x) => same(x, k) || same(x, n)) && !/^(?:none|없음|나|사용자|\{\{user\}\})$/i.test(k) && !out.some((x) => same(x, k))) out.push(k); };
   speakers(messages, c.me).slice(0, 20).forEach(add); list(mem?.people).forEach((p) => add(p.name)); if (!out.length && c.char) out.push(c.char);
   return { ...c, en, isMe, people: out.slice(0, 40) };
 }
@@ -2665,16 +2735,25 @@ function castOf(t) {
   return out.slice(0, 24);
 }
 const block = (n, extra) => ({ id: `${APP.short}-${n}`, name: n, content: "", role: "system", enabled: true, position: "pre_history", depth: 0, marker: null, isLocked: false, color: null, injectionTrigger: [], characterTagTrigger: [], group: null, categoryMode: null, ...extra });
+// 이 방을 누구로 플레이했는지는 지금 켜 둔 페르소나가 아니라 방에 남은 내 메시지로 정한다
+async function whoAmI(userId, chatId) {
+  const out = { id: undefined, others: [] }; let all = []; try { all = list((await spindle.personas.list({ limit: 200, userId }))?.data); } catch { return out; }
+  let mine = null; try { mine = [...list(await spindle.chat.getMessages(chatId, { tail: 120, light: true }))].reverse().find((m) => m.role === "user" && (m.name || m.extra?.persona_id)); } catch { return out; }
+  const it = mine && (all.find((p) => p.id === mine.extra?.persona_id) || all.find((p) => flat(p.name) === flat(mine.name)) || all.find((p) => same(p.name, mine.name))); if (it) out.id = it.id; const now = it?.name || mine?.name || "";
+  const names = (p) => { const t = String(p.description || ""), f = esc(first(p.name) || "\u0000"); return [p.name, new RegExp(`${f}[가-힣 ]{0,20}[(（]([A-Z][A-Za-z'’-]{1,19})`, "i").exec(t)?.[1], new RegExp(`([가-힣]{2,10})[가-힣 ]{0,20}[(（]${f}`, "i").exec(t)?.[1]].filter(Boolean).map((n) => str(n, 40)); };
+  if (now) { const self = it ? names(it) : [now]; out.others = all.filter((p) => p !== it && !self.some((n) => same(n, p.name))).flatMap(names).filter((n) => !self.some((x) => same(x, n))); } return out;
+}
 async function readCard(userId, chatId) {
-  const S = "<rp_split/>", base = await spindle.assemble({ chatId, generationType: "quiet", blocks: [block("me", { content: "<rp_me>{{user}}</rp_me>\n<rp_char>{{char}}</rp_char>" }), block("char", { marker: "char_description" }), block("lore", { marker: "world_info_before" }), block("lore2", { marker: "world_info_after" }), block("memory", { content: "{{loomSummary}}\n{{memories}}" }), block("split", { content: S }), block("persona", { marker: "persona_description" })] }, userId);
+  const mine = await whoAmI(userId, chatId);
+  const S = "<rp_split/>", base = await spindle.assemble({ chatId, ...(mine.id ? { personaId: mine.id } : {}), generationType: "quiet", blocks: [block("me", { content: "<rp_me>{{user}}</rp_me>\n<rp_char>{{char}}</rp_char>" }), block("char", { marker: "char_description" }), block("lore", { marker: "world_info_before" }), block("lore2", { marker: "world_info_after" }), block("memory", { content: "{{loomSummary}}\n{{memories}}" }), block("split", { content: S }), block("persona", { marker: "persona_description" })] }, userId);
   const all = list(base?.messages).filter((m) => typeof m.content === "string" && m.role === "system").map((m) => m.content.trim()).filter(Boolean).join("\n\n");
   const me = str(/<rp_me>([\s\S]*?)<\/rp_me>/.exec(all)?.[1], 40) || "나", char = str(/<rp_char>([\s\S]*?)<\/rp_char>/.exec(all)?.[1], 60);
-  const [card, persona = ""] = all.replace(/<rp_(me|char)>[\s\S]*?<\/rp_\1>\s*/g, "").split(S); return { me, char, card: card.trim(), persona: persona.trim() };
+  const [card, persona = ""] = all.replace(/<rp_(me|char)>[\s\S]*?<\/rp_\1>\s*/g, "").split(S); return { me, char, card: card.trim(), persona: persona.trim(), others: mine.others };
 }
 async function peopleOf(userId, chatId, messages, mem) {
   let c = { me: "나", char: "", card: "", persona: "" }; try { c = await readCard(userId, chatId); } catch (e) { if (/permission/i.test(String(e?.message))) throw e; warn("카드를 읽지 못함", e); }
-  const en = english(c.card); c.alt = [en[c.me], ...Object.entries(english(c.persona)).map((x) => x[1]), new RegExp(`${esc(first(c.me) || "나")}[가-힣 ]{0,20}[(（]([A-Z][A-Za-z'’-]{1,19})`).exec(`${c.persona}\n${c.card}`)?.[1]].filter(Boolean);
-  const isMe = (n) => same(n, c.me) || c.alt.some((x) => same(x, n)), out = castOf(c.card).filter((n) => !isMe(n)), add = (n) => { const k = Object.keys(en).find((x) => first(en[x]) === first(n) || same(x, n)) || str(n, 40); if (k && !isMe(k) && !/^(?:none|없음|나|사용자|\{\{user\}\})$/i.test(k) && !out.some((x) => same(x, k))) out.push(k); };
+  const en = english(c.card); c.alt = [en[c.me], ...((l) => { const hit = l.filter((x) => x.some((n) => same(n, c.me))); return hit.length ? hit : l.slice(0, 1); })(Object.entries(english(c.persona))).flat(), new RegExp(`${esc(first(c.me) || "나")}[가-힣 ]{0,20}[(（]([A-Z][A-Za-z'’-]{1,19})`).exec(`${c.persona}\n${c.card}`)?.[1]].filter(Boolean);
+  const isMe = (n) => same(n, c.me) || c.alt.some((x) => same(x, n)), out = castOf(c.card).filter((n) => !isMe(n)), add = (n) => { const k = Object.keys(en).find((x) => first(en[x]) === first(n) || same(x, n)) || str(n, 40); if (k && !isMe(k) && !list(c.others).some((x) => same(x, k) || same(x, n)) && !/^(?:none|없음|나|사용자|\{\{user\}\})$/i.test(k) && !out.some((x) => same(x, k))) out.push(k); };
   speakers(messages, c.me).slice(0, 20).forEach(add); list(mem?.people).forEach((p) => add(p.name)); if (!out.length && c.char) out.push(c.char);
   return { ...c, en, isMe, people: out.slice(0, 40) };
 }
@@ -3026,16 +3105,25 @@ function castOf(t) {
   return out.slice(0, 24);
 }
 const block = (n, extra) => ({ id: `${APP.short}-${n}`, name: n, content: "", role: "system", enabled: true, position: "pre_history", depth: 0, marker: null, isLocked: false, color: null, injectionTrigger: [], characterTagTrigger: [], group: null, categoryMode: null, ...extra });
+// 이 방을 누구로 플레이했는지는 지금 켜 둔 페르소나가 아니라 방에 남은 내 메시지로 정한다
+async function whoAmI(userId, chatId) {
+  const out = { id: undefined, others: [] }; let all = []; try { all = list((await spindle.personas.list({ limit: 200, userId }))?.data); } catch { return out; }
+  let mine = null; try { mine = [...list(await spindle.chat.getMessages(chatId, { tail: 120, light: true }))].reverse().find((m) => m.role === "user" && (m.name || m.extra?.persona_id)); } catch { return out; }
+  const it = mine && (all.find((p) => p.id === mine.extra?.persona_id) || all.find((p) => flat(p.name) === flat(mine.name)) || all.find((p) => same(p.name, mine.name))); if (it) out.id = it.id; const now = it?.name || mine?.name || "";
+  const names = (p) => { const t = String(p.description || ""), f = esc(first(p.name) || "\u0000"); return [p.name, new RegExp(`${f}[가-힣 ]{0,20}[(（]([A-Z][A-Za-z'’-]{1,19})`, "i").exec(t)?.[1], new RegExp(`([가-힣]{2,10})[가-힣 ]{0,20}[(（]${f}`, "i").exec(t)?.[1]].filter(Boolean).map((n) => str(n, 40)); };
+  if (now) { const self = it ? names(it) : [now]; out.others = all.filter((p) => p !== it && !self.some((n) => same(n, p.name))).flatMap(names).filter((n) => !self.some((x) => same(x, n))); } return out;
+}
 async function readCard(userId, chatId) {
-  const S = "<rp_split/>", base = await spindle.assemble({ chatId, generationType: "quiet", blocks: [block("me", { content: "<rp_me>{{user}}</rp_me>\n<rp_char>{{char}}</rp_char>" }), block("char", { marker: "char_description" }), block("lore", { marker: "world_info_before" }), block("lore2", { marker: "world_info_after" }), block("memory", { content: "{{loomSummary}}\n{{memories}}" }), block("split", { content: S }), block("persona", { marker: "persona_description" })] }, userId);
+  const mine = await whoAmI(userId, chatId);
+  const S = "<rp_split/>", base = await spindle.assemble({ chatId, ...(mine.id ? { personaId: mine.id } : {}), generationType: "quiet", blocks: [block("me", { content: "<rp_me>{{user}}</rp_me>\n<rp_char>{{char}}</rp_char>" }), block("char", { marker: "char_description" }), block("lore", { marker: "world_info_before" }), block("lore2", { marker: "world_info_after" }), block("memory", { content: "{{loomSummary}}\n{{memories}}" }), block("split", { content: S }), block("persona", { marker: "persona_description" })] }, userId);
   const all = list(base?.messages).filter((m) => typeof m.content === "string" && m.role === "system").map((m) => m.content.trim()).filter(Boolean).join("\n\n");
   const me = str(/<rp_me>([\s\S]*?)<\/rp_me>/.exec(all)?.[1], 40) || "나", char = str(/<rp_char>([\s\S]*?)<\/rp_char>/.exec(all)?.[1], 60);
-  const [card, persona = ""] = all.replace(/<rp_(me|char)>[\s\S]*?<\/rp_\1>\s*/g, "").split(S); return { me, char, card: card.trim(), persona: persona.trim() };
+  const [card, persona = ""] = all.replace(/<rp_(me|char)>[\s\S]*?<\/rp_\1>\s*/g, "").split(S); return { me, char, card: card.trim(), persona: persona.trim(), others: mine.others };
 }
 async function peopleOf(userId, chatId, messages, mem) {
   let c = { me: "나", char: "", card: "", persona: "" }; try { c = await readCard(userId, chatId); } catch (e) { if (/permission/i.test(String(e?.message))) throw e; warn("카드를 읽지 못함", e); }
-  const en = english(c.card); c.alt = [en[c.me], ...Object.entries(english(c.persona)).map((x) => x[1]), new RegExp(`${esc(first(c.me) || "나")}[가-힣 ]{0,20}[(（]([A-Z][A-Za-z'’-]{1,19})`).exec(`${c.persona}\n${c.card}`)?.[1]].filter(Boolean);
-  const isMe = (n) => same(n, c.me) || c.alt.some((x) => same(x, n)), out = castOf(c.card).filter((n) => !isMe(n)), add = (n) => { const k = Object.keys(en).find((x) => first(en[x]) === first(n) || same(x, n)) || str(n, 40); if (k && !isMe(k) && !/^(?:none|없음|나|사용자|\{\{user\}\})$/i.test(k) && !out.some((x) => same(x, k))) out.push(k); };
+  const en = english(c.card); c.alt = [en[c.me], ...((l) => { const hit = l.filter((x) => x.some((n) => same(n, c.me))); return hit.length ? hit : l.slice(0, 1); })(Object.entries(english(c.persona))).flat(), new RegExp(`${esc(first(c.me) || "나")}[가-힣 ]{0,20}[(（]([A-Z][A-Za-z'’-]{1,19})`).exec(`${c.persona}\n${c.card}`)?.[1]].filter(Boolean);
+  const isMe = (n) => same(n, c.me) || c.alt.some((x) => same(x, n)), out = castOf(c.card).filter((n) => !isMe(n)), add = (n) => { const k = Object.keys(en).find((x) => first(en[x]) === first(n) || same(x, n)) || str(n, 40); if (k && !isMe(k) && !list(c.others).some((x) => same(x, k) || same(x, n)) && !/^(?:none|없음|나|사용자|\{\{user\}\})$/i.test(k) && !out.some((x) => same(x, k))) out.push(k); };
   speakers(messages, c.me).slice(0, 20).forEach(add); list(mem?.people).forEach((p) => add(p.name)); if (!out.length && c.char) out.push(c.char);
   return { ...c, en, isMe, people: out.slice(0, 40) };
 }
@@ -3371,16 +3459,25 @@ function castOf(t) {
   return out.slice(0, 24);
 }
 const block = (n, extra) => ({ id: `${APP.short}-${n}`, name: n, content: "", role: "system", enabled: true, position: "pre_history", depth: 0, marker: null, isLocked: false, color: null, injectionTrigger: [], characterTagTrigger: [], group: null, categoryMode: null, ...extra });
+// 이 방을 누구로 플레이했는지는 지금 켜 둔 페르소나가 아니라 방에 남은 내 메시지로 정한다
+async function whoAmI(userId, chatId) {
+  const out = { id: undefined, others: [] }; let all = []; try { all = list((await spindle.personas.list({ limit: 200, userId }))?.data); } catch { return out; }
+  let mine = null; try { mine = [...list(await spindle.chat.getMessages(chatId, { tail: 120, light: true }))].reverse().find((m) => m.role === "user" && (m.name || m.extra?.persona_id)); } catch { return out; }
+  const it = mine && (all.find((p) => p.id === mine.extra?.persona_id) || all.find((p) => flat(p.name) === flat(mine.name)) || all.find((p) => same(p.name, mine.name))); if (it) out.id = it.id; const now = it?.name || mine?.name || "";
+  const names = (p) => { const t = String(p.description || ""), f = esc(first(p.name) || "\u0000"); return [p.name, new RegExp(`${f}[가-힣 ]{0,20}[(（]([A-Z][A-Za-z'’-]{1,19})`, "i").exec(t)?.[1], new RegExp(`([가-힣]{2,10})[가-힣 ]{0,20}[(（]${f}`, "i").exec(t)?.[1]].filter(Boolean).map((n) => str(n, 40)); };
+  if (now) { const self = it ? names(it) : [now]; out.others = all.filter((p) => p !== it && !self.some((n) => same(n, p.name))).flatMap(names).filter((n) => !self.some((x) => same(x, n))); } return out;
+}
 async function readCard(userId, chatId) {
-  const S = "<rp_split/>", base = await spindle.assemble({ chatId, generationType: "quiet", blocks: [block("me", { content: "<rp_me>{{user}}</rp_me>\n<rp_char>{{char}}</rp_char>" }), block("char", { marker: "char_description" }), block("lore", { marker: "world_info_before" }), block("lore2", { marker: "world_info_after" }), block("memory", { content: "{{loomSummary}}\n{{memories}}" }), block("split", { content: S }), block("persona", { marker: "persona_description" })] }, userId);
+  const mine = await whoAmI(userId, chatId);
+  const S = "<rp_split/>", base = await spindle.assemble({ chatId, ...(mine.id ? { personaId: mine.id } : {}), generationType: "quiet", blocks: [block("me", { content: "<rp_me>{{user}}</rp_me>\n<rp_char>{{char}}</rp_char>" }), block("char", { marker: "char_description" }), block("lore", { marker: "world_info_before" }), block("lore2", { marker: "world_info_after" }), block("memory", { content: "{{loomSummary}}\n{{memories}}" }), block("split", { content: S }), block("persona", { marker: "persona_description" })] }, userId);
   const all = list(base?.messages).filter((m) => typeof m.content === "string" && m.role === "system").map((m) => m.content.trim()).filter(Boolean).join("\n\n");
   const me = str(/<rp_me>([\s\S]*?)<\/rp_me>/.exec(all)?.[1], 40) || "나", char = str(/<rp_char>([\s\S]*?)<\/rp_char>/.exec(all)?.[1], 60);
-  const [card, persona = ""] = all.replace(/<rp_(me|char)>[\s\S]*?<\/rp_\1>\s*/g, "").split(S); return { me, char, card: card.trim(), persona: persona.trim() };
+  const [card, persona = ""] = all.replace(/<rp_(me|char)>[\s\S]*?<\/rp_\1>\s*/g, "").split(S); return { me, char, card: card.trim(), persona: persona.trim(), others: mine.others };
 }
 async function peopleOf(userId, chatId, messages, mem) {
   let c = { me: "나", char: "", card: "", persona: "" }; try { c = await readCard(userId, chatId); } catch (e) { if (/permission/i.test(String(e?.message))) throw e; warn("카드를 읽지 못함", e); }
-  const en = english(c.card); c.alt = [en[c.me], ...Object.entries(english(c.persona)).map((x) => x[1]), new RegExp(`${esc(first(c.me) || "나")}[가-힣 ]{0,20}[(（]([A-Z][A-Za-z'’-]{1,19})`).exec(`${c.persona}\n${c.card}`)?.[1]].filter(Boolean);
-  const isMe = (n) => same(n, c.me) || c.alt.some((x) => same(x, n)), out = castOf(c.card).filter((n) => !isMe(n)), add = (n) => { const k = Object.keys(en).find((x) => first(en[x]) === first(n) || same(x, n)) || str(n, 40); if (k && !isMe(k) && !/^(?:none|없음|나|사용자|\{\{user\}\})$/i.test(k) && !out.some((x) => same(x, k))) out.push(k); };
+  const en = english(c.card); c.alt = [en[c.me], ...((l) => { const hit = l.filter((x) => x.some((n) => same(n, c.me))); return hit.length ? hit : l.slice(0, 1); })(Object.entries(english(c.persona))).flat(), new RegExp(`${esc(first(c.me) || "나")}[가-힣 ]{0,20}[(（]([A-Z][A-Za-z'’-]{1,19})`).exec(`${c.persona}\n${c.card}`)?.[1]].filter(Boolean);
+  const isMe = (n) => same(n, c.me) || c.alt.some((x) => same(x, n)), out = castOf(c.card).filter((n) => !isMe(n)), add = (n) => { const k = Object.keys(en).find((x) => first(en[x]) === first(n) || same(x, n)) || str(n, 40); if (k && !isMe(k) && !list(c.others).some((x) => same(x, k) || same(x, n)) && !/^(?:none|없음|나|사용자|\{\{user\}\})$/i.test(k) && !out.some((x) => same(x, k))) out.push(k); };
   speakers(messages, c.me).slice(0, 20).forEach(add); list(mem?.people).forEach((p) => add(p.name)); if (!out.length && c.char) out.push(c.char);
   return { ...c, en, isMe, people: out.slice(0, 40) };
 }
@@ -3735,16 +3832,25 @@ function castOf(t) {
   return out.slice(0, 24);
 }
 const block = (n, extra) => ({ id: `${APP.short}-${n}`, name: n, content: "", role: "system", enabled: true, position: "pre_history", depth: 0, marker: null, isLocked: false, color: null, injectionTrigger: [], characterTagTrigger: [], group: null, categoryMode: null, ...extra });
+// 이 방을 누구로 플레이했는지는 지금 켜 둔 페르소나가 아니라 방에 남은 내 메시지로 정한다
+async function whoAmI(userId, chatId) {
+  const out = { id: undefined, others: [] }; let all = []; try { all = list((await spindle.personas.list({ limit: 200, userId }))?.data); } catch { return out; }
+  let mine = null; try { mine = [...list(await spindle.chat.getMessages(chatId, { tail: 120, light: true }))].reverse().find((m) => m.role === "user" && (m.name || m.extra?.persona_id)); } catch { return out; }
+  const it = mine && (all.find((p) => p.id === mine.extra?.persona_id) || all.find((p) => flat(p.name) === flat(mine.name)) || all.find((p) => same(p.name, mine.name))); if (it) out.id = it.id; const now = it?.name || mine?.name || "";
+  const names = (p) => { const t = String(p.description || ""), f = esc(first(p.name) || "\u0000"); return [p.name, new RegExp(`${f}[가-힣 ]{0,20}[(（]([A-Z][A-Za-z'’-]{1,19})`, "i").exec(t)?.[1], new RegExp(`([가-힣]{2,10})[가-힣 ]{0,20}[(（]${f}`, "i").exec(t)?.[1]].filter(Boolean).map((n) => str(n, 40)); };
+  if (now) { const self = it ? names(it) : [now]; out.others = all.filter((p) => p !== it && !self.some((n) => same(n, p.name))).flatMap(names).filter((n) => !self.some((x) => same(x, n))); } return out;
+}
 async function readCard(userId, chatId) {
-  const S = "<rp_split/>", base = await spindle.assemble({ chatId, generationType: "quiet", blocks: [block("me", { content: "<rp_me>{{user}}</rp_me>\n<rp_char>{{char}}</rp_char>" }), block("char", { marker: "char_description" }), block("lore", { marker: "world_info_before" }), block("lore2", { marker: "world_info_after" }), block("memory", { content: "{{loomSummary}}\n{{memories}}" }), block("split", { content: S }), block("persona", { marker: "persona_description" })] }, userId);
+  const mine = await whoAmI(userId, chatId);
+  const S = "<rp_split/>", base = await spindle.assemble({ chatId, ...(mine.id ? { personaId: mine.id } : {}), generationType: "quiet", blocks: [block("me", { content: "<rp_me>{{user}}</rp_me>\n<rp_char>{{char}}</rp_char>" }), block("char", { marker: "char_description" }), block("lore", { marker: "world_info_before" }), block("lore2", { marker: "world_info_after" }), block("memory", { content: "{{loomSummary}}\n{{memories}}" }), block("split", { content: S }), block("persona", { marker: "persona_description" })] }, userId);
   const all = list(base?.messages).filter((m) => typeof m.content === "string" && m.role === "system").map((m) => m.content.trim()).filter(Boolean).join("\n\n");
   const me = str(/<rp_me>([\s\S]*?)<\/rp_me>/.exec(all)?.[1], 40) || "나", char = str(/<rp_char>([\s\S]*?)<\/rp_char>/.exec(all)?.[1], 60);
-  const [card, persona = ""] = all.replace(/<rp_(me|char)>[\s\S]*?<\/rp_\1>\s*/g, "").split(S); return { me, char, card: card.trim(), persona: persona.trim() };
+  const [card, persona = ""] = all.replace(/<rp_(me|char)>[\s\S]*?<\/rp_\1>\s*/g, "").split(S); return { me, char, card: card.trim(), persona: persona.trim(), others: mine.others };
 }
 async function peopleOf(userId, chatId, messages, mem) {
   let c = { me: "나", char: "", card: "", persona: "" }; try { c = await readCard(userId, chatId); } catch (e) { if (/permission/i.test(String(e?.message))) throw e; warn("카드를 읽지 못함", e); }
-  const en = english(c.card); c.alt = [en[c.me], ...Object.entries(english(c.persona)).map((x) => x[1]), new RegExp(`${esc(first(c.me) || "나")}[가-힣 ]{0,20}[(（]([A-Z][A-Za-z'’-]{1,19})`).exec(`${c.persona}\n${c.card}`)?.[1]].filter(Boolean);
-  const isMe = (n) => same(n, c.me) || c.alt.some((x) => same(x, n)), out = castOf(c.card).filter((n) => !isMe(n)), add = (n) => { const k = Object.keys(en).find((x) => first(en[x]) === first(n) || same(x, n)) || str(n, 40); if (k && !isMe(k) && !/^(?:none|없음|나|사용자|\{\{user\}\})$/i.test(k) && !out.some((x) => same(x, k))) out.push(k); };
+  const en = english(c.card); c.alt = [en[c.me], ...((l) => { const hit = l.filter((x) => x.some((n) => same(n, c.me))); return hit.length ? hit : l.slice(0, 1); })(Object.entries(english(c.persona))).flat(), new RegExp(`${esc(first(c.me) || "나")}[가-힣 ]{0,20}[(（]([A-Z][A-Za-z'’-]{1,19})`).exec(`${c.persona}\n${c.card}`)?.[1]].filter(Boolean);
+  const isMe = (n) => same(n, c.me) || c.alt.some((x) => same(x, n)), out = castOf(c.card).filter((n) => !isMe(n)), add = (n) => { const k = Object.keys(en).find((x) => first(en[x]) === first(n) || same(x, n)) || str(n, 40); if (k && !isMe(k) && !list(c.others).some((x) => same(x, k) || same(x, n)) && !/^(?:none|없음|나|사용자|\{\{user\}\})$/i.test(k) && !out.some((x) => same(x, k))) out.push(k); };
   speakers(messages, c.me).slice(0, 20).forEach(add); list(mem?.people).forEach((p) => add(p.name)); if (!out.length && c.char) out.push(c.char);
   return { ...c, en, isMe, people: out.slice(0, 40) };
 }
