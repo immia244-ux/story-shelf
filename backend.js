@@ -259,7 +259,7 @@ async function cortex(userId, chatId) {
 function artOf(rules) {
   const out = {};
   for (const x of list(rules)) {
-    const m = /^!\[([^\]]*)\]\((data:image\/[^)\s]+|https:\/\/[^)\s]+)\)$/.exec(String(x?.replace_string || "").trim()), who = m?.[1].trim(); if (!who) continue;
+    const m = /^!\[([^\]]*)\]\((data:image\/[^)\s]+|https:\/\/[^)\s]+|\/api\/v1\/images\/[\w-]+)\)$/.exec(String(x?.replace_string || "").trim()), who = m?.[1].trim(); if (!who) continue;
     const tag = (new RegExp(`\\\\\\[\\\\\\[${esc(who)}:(?:\\\\s|\\[ \\]|[*+?])*([^\\\\\\]\\[]{1,20})`).exec(String(x.find_regex || ""))?.[1] || String(x.name || "").replace(who, "")).trim(), key = `${who}:${tag.replace(/\s+/g, "")}`; if (tag && !out[key]) out[key] = m[2];
   }
   return out;
@@ -283,9 +283,20 @@ async function prefixOf(userId, chatId) {
   prefixes.set(key, { at: Date.now(), v }); return v;
 }
 const arts = new Map();
+// 본편 사진 묶음이 꺼져 있어도 얼굴은 보이게 한다. 켜진 것이 먼저고, 아무 사진도 없는 인물만 다른 묶음에서 빌린다. 어린 시절 사진은 얼굴로 쓰지 않는다
+async function artRules(userId, chatId, characterId) {
+  const pre = chatId ? await prefixOf(userId, chatId) : "", live = await spindle.regex_scripts.getActive({ target: "display", chatId: chatId || undefined, characterId: characterId || undefined, userId }), off = [];
+  if (!pre) try { for (let at = 0; at < 2000; at += 200) { const p = await spindle.regex_scripts.list({ target: "display", limit: 200, offset: at, userId }), d = p?.data || []; off.push(...d.filter((x) => x.disabled && x.folder !== "BLITZ 사진 2" && (x.scope === "global" || x.scope_id === characterId || x.scope_id === chatId))); if (!d.length || at + 200 >= (p?.total || 0)) break; } } catch { /* 켜진 것만 쓴다 */ }
+  const v = artOf(withSet([...live, ...off], pre)), had = new Set(Object.keys(v).map((k) => k.split(":")[0]));
+  for (const want of ["SH_", ""]) for (const x of live) {
+    const f = /^\\\[\\\[(?:\(\?:)?([A-Z][A-Z0-9]{0,5}_)\)?([가-힣]{1,10})(?![가-힣])/.exec(String(x.find_regex || "")), m = /^!\[[^\]]*\]\(([^)\s]+)\)$/.exec(String(x.replace_string || "").trim());
+    if (!f || !m || had.has(f[2]) || (want && f[1] !== want) || /유치원|어린|아기|꼬마/.test(`${x.name} ${x.find_regex}`)) continue; const key = `${f[2]}:${/프로필|기본/.test(x.name) ? "프로필" : "사진"}`; if (!v[key]) v[key] = m[1];
+  }
+  return v;
+}
 async function artMap(userId, chatId, characterId) {
   const k = `${userId}|${chatId}`; if (arts.has(k) && Date.now() - arts.get(k).at < 60000) return arts.get(k).v;
-  let v = {}; try { v = artOf(withSet(await spindle.regex_scripts.getActive({ target: "display", chatId: chatId || undefined, characterId: characterId || undefined, userId }), chatId ? await prefixOf(userId, chatId) : "")); } catch { /* 그림 없이 쓴다 */ }
+  let v = {}; try { v = await artRules(userId, chatId, characterId); } catch { /* 그림 없이 쓴다 */ }
   arts.set(k, { at: Date.now(), v }); return v;
 }
 const IMG = /^data:image\/(?:png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+$/;
@@ -622,7 +633,7 @@ async function cortex(userId, chatId) {
 function artOf(rules) {
   const out = {};
   for (const x of list(rules)) {
-    const m = /^!\[([^\]]*)\]\((data:image\/[^)\s]+|https:\/\/[^)\s]+)\)$/.exec(String(x?.replace_string || "").trim()), who = m?.[1].trim(); if (!who) continue;
+    const m = /^!\[([^\]]*)\]\((data:image\/[^)\s]+|https:\/\/[^)\s]+|\/api\/v1\/images\/[\w-]+)\)$/.exec(String(x?.replace_string || "").trim()), who = m?.[1].trim(); if (!who) continue;
     const tag = (new RegExp(`\\\\\\[\\\\\\[${esc(who)}:(?:\\\\s|\\[ \\]|[*+?])*([^\\\\\\]\\[]{1,20})`).exec(String(x.find_regex || ""))?.[1] || String(x.name || "").replace(who, "")).trim(), key = `${who}:${tag.replace(/\s+/g, "")}`; if (tag && !out[key]) out[key] = m[2];
   }
   return out;
@@ -646,9 +657,20 @@ async function prefixOf(userId, chatId) {
   prefixes.set(key, { at: Date.now(), v }); return v;
 }
 const arts = new Map();
+// 본편 사진 묶음이 꺼져 있어도 얼굴은 보이게 한다. 켜진 것이 먼저고, 아무 사진도 없는 인물만 다른 묶음에서 빌린다. 어린 시절 사진은 얼굴로 쓰지 않는다
+async function artRules(userId, chatId, characterId) {
+  const pre = chatId ? await prefixOf(userId, chatId) : "", live = await spindle.regex_scripts.getActive({ target: "display", chatId: chatId || undefined, characterId: characterId || undefined, userId }), off = [];
+  if (!pre) try { for (let at = 0; at < 2000; at += 200) { const p = await spindle.regex_scripts.list({ target: "display", limit: 200, offset: at, userId }), d = p?.data || []; off.push(...d.filter((x) => x.disabled && x.folder !== "BLITZ 사진 2" && (x.scope === "global" || x.scope_id === characterId || x.scope_id === chatId))); if (!d.length || at + 200 >= (p?.total || 0)) break; } } catch { /* 켜진 것만 쓴다 */ }
+  const v = artOf(withSet([...live, ...off], pre)), had = new Set(Object.keys(v).map((k) => k.split(":")[0]));
+  for (const want of ["SH_", ""]) for (const x of live) {
+    const f = /^\\\[\\\[(?:\(\?:)?([A-Z][A-Z0-9]{0,5}_)\)?([가-힣]{1,10})(?![가-힣])/.exec(String(x.find_regex || "")), m = /^!\[[^\]]*\]\(([^)\s]+)\)$/.exec(String(x.replace_string || "").trim());
+    if (!f || !m || had.has(f[2]) || (want && f[1] !== want) || /유치원|어린|아기|꼬마/.test(`${x.name} ${x.find_regex}`)) continue; const key = `${f[2]}:${/프로필|기본/.test(x.name) ? "프로필" : "사진"}`; if (!v[key]) v[key] = m[1];
+  }
+  return v;
+}
 async function artMap(userId, chatId, characterId) {
   const k = `${userId}|${chatId}`; if (arts.has(k) && Date.now() - arts.get(k).at < 60000) return arts.get(k).v;
-  let v = {}; try { v = artOf(withSet(await spindle.regex_scripts.getActive({ target: "display", chatId: chatId || undefined, characterId: characterId || undefined, userId }), chatId ? await prefixOf(userId, chatId) : "")); } catch { /* 그림 없이 쓴다 */ }
+  let v = {}; try { v = await artRules(userId, chatId, characterId); } catch { /* 그림 없이 쓴다 */ }
   arts.set(k, { at: Date.now(), v }); return v;
 }
 const IMG = /^data:image\/(?:png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+$/;
@@ -1007,7 +1029,7 @@ async function cortex(userId, chatId) {
 function artOf(rules) {
   const out = {};
   for (const x of list(rules)) {
-    const m = /^!\[([^\]]*)\]\((data:image\/[^)\s]+|https:\/\/[^)\s]+)\)$/.exec(String(x?.replace_string || "").trim()), who = m?.[1].trim(); if (!who) continue;
+    const m = /^!\[([^\]]*)\]\((data:image\/[^)\s]+|https:\/\/[^)\s]+|\/api\/v1\/images\/[\w-]+)\)$/.exec(String(x?.replace_string || "").trim()), who = m?.[1].trim(); if (!who) continue;
     const tag = (new RegExp(`\\\\\\[\\\\\\[${esc(who)}:(?:\\\\s|\\[ \\]|[*+?])*([^\\\\\\]\\[]{1,20})`).exec(String(x.find_regex || ""))?.[1] || String(x.name || "").replace(who, "")).trim(), key = `${who}:${tag.replace(/\s+/g, "")}`; if (tag && !out[key]) out[key] = m[2];
   }
   return out;
@@ -1031,9 +1053,20 @@ async function prefixOf(userId, chatId) {
   prefixes.set(key, { at: Date.now(), v }); return v;
 }
 const arts = new Map();
+// 본편 사진 묶음이 꺼져 있어도 얼굴은 보이게 한다. 켜진 것이 먼저고, 아무 사진도 없는 인물만 다른 묶음에서 빌린다. 어린 시절 사진은 얼굴로 쓰지 않는다
+async function artRules(userId, chatId, characterId) {
+  const pre = chatId ? await prefixOf(userId, chatId) : "", live = await spindle.regex_scripts.getActive({ target: "display", chatId: chatId || undefined, characterId: characterId || undefined, userId }), off = [];
+  if (!pre) try { for (let at = 0; at < 2000; at += 200) { const p = await spindle.regex_scripts.list({ target: "display", limit: 200, offset: at, userId }), d = p?.data || []; off.push(...d.filter((x) => x.disabled && x.folder !== "BLITZ 사진 2" && (x.scope === "global" || x.scope_id === characterId || x.scope_id === chatId))); if (!d.length || at + 200 >= (p?.total || 0)) break; } } catch { /* 켜진 것만 쓴다 */ }
+  const v = artOf(withSet([...live, ...off], pre)), had = new Set(Object.keys(v).map((k) => k.split(":")[0]));
+  for (const want of ["SH_", ""]) for (const x of live) {
+    const f = /^\\\[\\\[(?:\(\?:)?([A-Z][A-Z0-9]{0,5}_)\)?([가-힣]{1,10})(?![가-힣])/.exec(String(x.find_regex || "")), m = /^!\[[^\]]*\]\(([^)\s]+)\)$/.exec(String(x.replace_string || "").trim());
+    if (!f || !m || had.has(f[2]) || (want && f[1] !== want) || /유치원|어린|아기|꼬마/.test(`${x.name} ${x.find_regex}`)) continue; const key = `${f[2]}:${/프로필|기본/.test(x.name) ? "프로필" : "사진"}`; if (!v[key]) v[key] = m[1];
+  }
+  return v;
+}
 async function artMap(userId, chatId, characterId) {
   const k = `${userId}|${chatId}`; if (arts.has(k) && Date.now() - arts.get(k).at < 60000) return arts.get(k).v;
-  let v = {}; try { v = artOf(withSet(await spindle.regex_scripts.getActive({ target: "display", chatId: chatId || undefined, characterId: characterId || undefined, userId }), chatId ? await prefixOf(userId, chatId) : "")); } catch { /* 그림 없이 쓴다 */ }
+  let v = {}; try { v = await artRules(userId, chatId, characterId); } catch { /* 그림 없이 쓴다 */ }
   arts.set(k, { at: Date.now(), v }); return v;
 }
 const IMG = /^data:image\/(?:png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+$/;
@@ -1392,7 +1425,7 @@ async function cortex(userId, chatId) {
 function artOf(rules) {
   const out = {};
   for (const x of list(rules)) {
-    const m = /^!\[([^\]]*)\]\((data:image\/[^)\s]+|https:\/\/[^)\s]+)\)$/.exec(String(x?.replace_string || "").trim()), who = m?.[1].trim(); if (!who) continue;
+    const m = /^!\[([^\]]*)\]\((data:image\/[^)\s]+|https:\/\/[^)\s]+|\/api\/v1\/images\/[\w-]+)\)$/.exec(String(x?.replace_string || "").trim()), who = m?.[1].trim(); if (!who) continue;
     const tag = (new RegExp(`\\\\\\[\\\\\\[${esc(who)}:(?:\\\\s|\\[ \\]|[*+?])*([^\\\\\\]\\[]{1,20})`).exec(String(x.find_regex || ""))?.[1] || String(x.name || "").replace(who, "")).trim(), key = `${who}:${tag.replace(/\s+/g, "")}`; if (tag && !out[key]) out[key] = m[2];
   }
   return out;
@@ -1416,9 +1449,20 @@ async function prefixOf(userId, chatId) {
   prefixes.set(key, { at: Date.now(), v }); return v;
 }
 const arts = new Map();
+// 본편 사진 묶음이 꺼져 있어도 얼굴은 보이게 한다. 켜진 것이 먼저고, 아무 사진도 없는 인물만 다른 묶음에서 빌린다. 어린 시절 사진은 얼굴로 쓰지 않는다
+async function artRules(userId, chatId, characterId) {
+  const pre = chatId ? await prefixOf(userId, chatId) : "", live = await spindle.regex_scripts.getActive({ target: "display", chatId: chatId || undefined, characterId: characterId || undefined, userId }), off = [];
+  if (!pre) try { for (let at = 0; at < 2000; at += 200) { const p = await spindle.regex_scripts.list({ target: "display", limit: 200, offset: at, userId }), d = p?.data || []; off.push(...d.filter((x) => x.disabled && x.folder !== "BLITZ 사진 2" && (x.scope === "global" || x.scope_id === characterId || x.scope_id === chatId))); if (!d.length || at + 200 >= (p?.total || 0)) break; } } catch { /* 켜진 것만 쓴다 */ }
+  const v = artOf(withSet([...live, ...off], pre)), had = new Set(Object.keys(v).map((k) => k.split(":")[0]));
+  for (const want of ["SH_", ""]) for (const x of live) {
+    const f = /^\\\[\\\[(?:\(\?:)?([A-Z][A-Z0-9]{0,5}_)\)?([가-힣]{1,10})(?![가-힣])/.exec(String(x.find_regex || "")), m = /^!\[[^\]]*\]\(([^)\s]+)\)$/.exec(String(x.replace_string || "").trim());
+    if (!f || !m || had.has(f[2]) || (want && f[1] !== want) || /유치원|어린|아기|꼬마/.test(`${x.name} ${x.find_regex}`)) continue; const key = `${f[2]}:${/프로필|기본/.test(x.name) ? "프로필" : "사진"}`; if (!v[key]) v[key] = m[1];
+  }
+  return v;
+}
 async function artMap(userId, chatId, characterId) {
   const k = `${userId}|${chatId}`; if (arts.has(k) && Date.now() - arts.get(k).at < 60000) return arts.get(k).v;
-  let v = {}; try { v = artOf(withSet(await spindle.regex_scripts.getActive({ target: "display", chatId: chatId || undefined, characterId: characterId || undefined, userId }), chatId ? await prefixOf(userId, chatId) : "")); } catch { /* 그림 없이 쓴다 */ }
+  let v = {}; try { v = await artRules(userId, chatId, characterId); } catch { /* 그림 없이 쓴다 */ }
   arts.set(k, { at: Date.now(), v }); return v;
 }
 const IMG = /^data:image\/(?:png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+$/;
@@ -1763,7 +1807,7 @@ async function cortex(userId, chatId) {
 function artOf(rules) {
   const out = {};
   for (const x of list(rules)) {
-    const m = /^!\[([^\]]*)\]\((data:image\/[^)\s]+|https:\/\/[^)\s]+)\)$/.exec(String(x?.replace_string || "").trim()), who = m?.[1].trim(); if (!who) continue;
+    const m = /^!\[([^\]]*)\]\((data:image\/[^)\s]+|https:\/\/[^)\s]+|\/api\/v1\/images\/[\w-]+)\)$/.exec(String(x?.replace_string || "").trim()), who = m?.[1].trim(); if (!who) continue;
     const tag = (new RegExp(`\\\\\\[\\\\\\[${esc(who)}:(?:\\\\s|\\[ \\]|[*+?])*([^\\\\\\]\\[]{1,20})`).exec(String(x.find_regex || ""))?.[1] || String(x.name || "").replace(who, "")).trim(), key = `${who}:${tag.replace(/\s+/g, "")}`; if (tag && !out[key]) out[key] = m[2];
   }
   return out;
@@ -1787,9 +1831,20 @@ async function prefixOf(userId, chatId) {
   prefixes.set(key, { at: Date.now(), v }); return v;
 }
 const arts = new Map();
+// 본편 사진 묶음이 꺼져 있어도 얼굴은 보이게 한다. 켜진 것이 먼저고, 아무 사진도 없는 인물만 다른 묶음에서 빌린다. 어린 시절 사진은 얼굴로 쓰지 않는다
+async function artRules(userId, chatId, characterId) {
+  const pre = chatId ? await prefixOf(userId, chatId) : "", live = await spindle.regex_scripts.getActive({ target: "display", chatId: chatId || undefined, characterId: characterId || undefined, userId }), off = [];
+  if (!pre) try { for (let at = 0; at < 2000; at += 200) { const p = await spindle.regex_scripts.list({ target: "display", limit: 200, offset: at, userId }), d = p?.data || []; off.push(...d.filter((x) => x.disabled && x.folder !== "BLITZ 사진 2" && (x.scope === "global" || x.scope_id === characterId || x.scope_id === chatId))); if (!d.length || at + 200 >= (p?.total || 0)) break; } } catch { /* 켜진 것만 쓴다 */ }
+  const v = artOf(withSet([...live, ...off], pre)), had = new Set(Object.keys(v).map((k) => k.split(":")[0]));
+  for (const want of ["SH_", ""]) for (const x of live) {
+    const f = /^\\\[\\\[(?:\(\?:)?([A-Z][A-Z0-9]{0,5}_)\)?([가-힣]{1,10})(?![가-힣])/.exec(String(x.find_regex || "")), m = /^!\[[^\]]*\]\(([^)\s]+)\)$/.exec(String(x.replace_string || "").trim());
+    if (!f || !m || had.has(f[2]) || (want && f[1] !== want) || /유치원|어린|아기|꼬마/.test(`${x.name} ${x.find_regex}`)) continue; const key = `${f[2]}:${/프로필|기본/.test(x.name) ? "프로필" : "사진"}`; if (!v[key]) v[key] = m[1];
+  }
+  return v;
+}
 async function artMap(userId, chatId, characterId) {
   const k = `${userId}|${chatId}`; if (arts.has(k) && Date.now() - arts.get(k).at < 60000) return arts.get(k).v;
-  let v = {}; try { v = artOf(withSet(await spindle.regex_scripts.getActive({ target: "display", chatId: chatId || undefined, characterId: characterId || undefined, userId }), chatId ? await prefixOf(userId, chatId) : "")); } catch { /* 그림 없이 쓴다 */ }
+  let v = {}; try { v = await artRules(userId, chatId, characterId); } catch { /* 그림 없이 쓴다 */ }
   arts.set(k, { at: Date.now(), v }); return v;
 }
 const IMG = /^data:image\/(?:png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+$/;
@@ -2137,7 +2192,7 @@ async function cortex(userId, chatId) {
 function artOf(rules) {
   const out = {};
   for (const x of list(rules)) {
-    const m = /^!\[([^\]]*)\]\((data:image\/[^)\s]+|https:\/\/[^)\s]+)\)$/.exec(String(x?.replace_string || "").trim()), who = m?.[1].trim(); if (!who) continue;
+    const m = /^!\[([^\]]*)\]\((data:image\/[^)\s]+|https:\/\/[^)\s]+|\/api\/v1\/images\/[\w-]+)\)$/.exec(String(x?.replace_string || "").trim()), who = m?.[1].trim(); if (!who) continue;
     const tag = (new RegExp(`\\\\\\[\\\\\\[${esc(who)}:(?:\\\\s|\\[ \\]|[*+?])*([^\\\\\\]\\[]{1,20})`).exec(String(x.find_regex || ""))?.[1] || String(x.name || "").replace(who, "")).trim(), key = `${who}:${tag.replace(/\s+/g, "")}`; if (tag && !out[key]) out[key] = m[2];
   }
   return out;
@@ -2161,9 +2216,20 @@ async function prefixOf(userId, chatId) {
   prefixes.set(key, { at: Date.now(), v }); return v;
 }
 const arts = new Map();
+// 본편 사진 묶음이 꺼져 있어도 얼굴은 보이게 한다. 켜진 것이 먼저고, 아무 사진도 없는 인물만 다른 묶음에서 빌린다. 어린 시절 사진은 얼굴로 쓰지 않는다
+async function artRules(userId, chatId, characterId) {
+  const pre = chatId ? await prefixOf(userId, chatId) : "", live = await spindle.regex_scripts.getActive({ target: "display", chatId: chatId || undefined, characterId: characterId || undefined, userId }), off = [];
+  if (!pre) try { for (let at = 0; at < 2000; at += 200) { const p = await spindle.regex_scripts.list({ target: "display", limit: 200, offset: at, userId }), d = p?.data || []; off.push(...d.filter((x) => x.disabled && x.folder !== "BLITZ 사진 2" && (x.scope === "global" || x.scope_id === characterId || x.scope_id === chatId))); if (!d.length || at + 200 >= (p?.total || 0)) break; } } catch { /* 켜진 것만 쓴다 */ }
+  const v = artOf(withSet([...live, ...off], pre)), had = new Set(Object.keys(v).map((k) => k.split(":")[0]));
+  for (const want of ["SH_", ""]) for (const x of live) {
+    const f = /^\\\[\\\[(?:\(\?:)?([A-Z][A-Z0-9]{0,5}_)\)?([가-힣]{1,10})(?![가-힣])/.exec(String(x.find_regex || "")), m = /^!\[[^\]]*\]\(([^)\s]+)\)$/.exec(String(x.replace_string || "").trim());
+    if (!f || !m || had.has(f[2]) || (want && f[1] !== want) || /유치원|어린|아기|꼬마/.test(`${x.name} ${x.find_regex}`)) continue; const key = `${f[2]}:${/프로필|기본/.test(x.name) ? "프로필" : "사진"}`; if (!v[key]) v[key] = m[1];
+  }
+  return v;
+}
 async function artMap(userId, chatId, characterId) {
   const k = `${userId}|${chatId}`; if (arts.has(k) && Date.now() - arts.get(k).at < 60000) return arts.get(k).v;
-  let v = {}; try { v = artOf(withSet(await spindle.regex_scripts.getActive({ target: "display", chatId: chatId || undefined, characterId: characterId || undefined, userId }), chatId ? await prefixOf(userId, chatId) : "")); } catch { /* 그림 없이 쓴다 */ }
+  let v = {}; try { v = await artRules(userId, chatId, characterId); } catch { /* 그림 없이 쓴다 */ }
   arts.set(k, { at: Date.now(), v }); return v;
 }
 const IMG = /^data:image\/(?:png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+$/;
@@ -2510,7 +2576,7 @@ async function cortex(userId, chatId) {
 function artOf(rules) {
   const out = {};
   for (const x of list(rules)) {
-    const m = /^!\[([^\]]*)\]\((data:image\/[^)\s]+|https:\/\/[^)\s]+)\)$/.exec(String(x?.replace_string || "").trim()), who = m?.[1].trim(); if (!who) continue;
+    const m = /^!\[([^\]]*)\]\((data:image\/[^)\s]+|https:\/\/[^)\s]+|\/api\/v1\/images\/[\w-]+)\)$/.exec(String(x?.replace_string || "").trim()), who = m?.[1].trim(); if (!who) continue;
     const tag = (new RegExp(`\\\\\\[\\\\\\[${esc(who)}:(?:\\\\s|\\[ \\]|[*+?])*([^\\\\\\]\\[]{1,20})`).exec(String(x.find_regex || ""))?.[1] || String(x.name || "").replace(who, "")).trim(), key = `${who}:${tag.replace(/\s+/g, "")}`; if (tag && !out[key]) out[key] = m[2];
   }
   return out;
@@ -2534,9 +2600,20 @@ async function prefixOf(userId, chatId) {
   prefixes.set(key, { at: Date.now(), v }); return v;
 }
 const arts = new Map();
+// 본편 사진 묶음이 꺼져 있어도 얼굴은 보이게 한다. 켜진 것이 먼저고, 아무 사진도 없는 인물만 다른 묶음에서 빌린다. 어린 시절 사진은 얼굴로 쓰지 않는다
+async function artRules(userId, chatId, characterId) {
+  const pre = chatId ? await prefixOf(userId, chatId) : "", live = await spindle.regex_scripts.getActive({ target: "display", chatId: chatId || undefined, characterId: characterId || undefined, userId }), off = [];
+  if (!pre) try { for (let at = 0; at < 2000; at += 200) { const p = await spindle.regex_scripts.list({ target: "display", limit: 200, offset: at, userId }), d = p?.data || []; off.push(...d.filter((x) => x.disabled && x.folder !== "BLITZ 사진 2" && (x.scope === "global" || x.scope_id === characterId || x.scope_id === chatId))); if (!d.length || at + 200 >= (p?.total || 0)) break; } } catch { /* 켜진 것만 쓴다 */ }
+  const v = artOf(withSet([...live, ...off], pre)), had = new Set(Object.keys(v).map((k) => k.split(":")[0]));
+  for (const want of ["SH_", ""]) for (const x of live) {
+    const f = /^\\\[\\\[(?:\(\?:)?([A-Z][A-Z0-9]{0,5}_)\)?([가-힣]{1,10})(?![가-힣])/.exec(String(x.find_regex || "")), m = /^!\[[^\]]*\]\(([^)\s]+)\)$/.exec(String(x.replace_string || "").trim());
+    if (!f || !m || had.has(f[2]) || (want && f[1] !== want) || /유치원|어린|아기|꼬마/.test(`${x.name} ${x.find_regex}`)) continue; const key = `${f[2]}:${/프로필|기본/.test(x.name) ? "프로필" : "사진"}`; if (!v[key]) v[key] = m[1];
+  }
+  return v;
+}
 async function artMap(userId, chatId, characterId) {
   const k = `${userId}|${chatId}`; if (arts.has(k) && Date.now() - arts.get(k).at < 60000) return arts.get(k).v;
-  let v = {}; try { v = artOf(withSet(await spindle.regex_scripts.getActive({ target: "display", chatId: chatId || undefined, characterId: characterId || undefined, userId }), chatId ? await prefixOf(userId, chatId) : "")); } catch { /* 그림 없이 쓴다 */ }
+  let v = {}; try { v = await artRules(userId, chatId, characterId); } catch { /* 그림 없이 쓴다 */ }
   arts.set(k, { at: Date.now(), v }); return v;
 }
 const IMG = /^data:image\/(?:png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+$/;
@@ -2862,7 +2939,7 @@ async function cortex(userId, chatId) {
 function artOf(rules) {
   const out = {};
   for (const x of list(rules)) {
-    const m = /^!\[([^\]]*)\]\((data:image\/[^)\s]+|https:\/\/[^)\s]+)\)$/.exec(String(x?.replace_string || "").trim()), who = m?.[1].trim(); if (!who) continue;
+    const m = /^!\[([^\]]*)\]\((data:image\/[^)\s]+|https:\/\/[^)\s]+|\/api\/v1\/images\/[\w-]+)\)$/.exec(String(x?.replace_string || "").trim()), who = m?.[1].trim(); if (!who) continue;
     const tag = (new RegExp(`\\\\\\[\\\\\\[${esc(who)}:(?:\\\\s|\\[ \\]|[*+?])*([^\\\\\\]\\[]{1,20})`).exec(String(x.find_regex || ""))?.[1] || String(x.name || "").replace(who, "")).trim(), key = `${who}:${tag.replace(/\s+/g, "")}`; if (tag && !out[key]) out[key] = m[2];
   }
   return out;
@@ -2886,9 +2963,20 @@ async function prefixOf(userId, chatId) {
   prefixes.set(key, { at: Date.now(), v }); return v;
 }
 const arts = new Map();
+// 본편 사진 묶음이 꺼져 있어도 얼굴은 보이게 한다. 켜진 것이 먼저고, 아무 사진도 없는 인물만 다른 묶음에서 빌린다. 어린 시절 사진은 얼굴로 쓰지 않는다
+async function artRules(userId, chatId, characterId) {
+  const pre = chatId ? await prefixOf(userId, chatId) : "", live = await spindle.regex_scripts.getActive({ target: "display", chatId: chatId || undefined, characterId: characterId || undefined, userId }), off = [];
+  if (!pre) try { for (let at = 0; at < 2000; at += 200) { const p = await spindle.regex_scripts.list({ target: "display", limit: 200, offset: at, userId }), d = p?.data || []; off.push(...d.filter((x) => x.disabled && x.folder !== "BLITZ 사진 2" && (x.scope === "global" || x.scope_id === characterId || x.scope_id === chatId))); if (!d.length || at + 200 >= (p?.total || 0)) break; } } catch { /* 켜진 것만 쓴다 */ }
+  const v = artOf(withSet([...live, ...off], pre)), had = new Set(Object.keys(v).map((k) => k.split(":")[0]));
+  for (const want of ["SH_", ""]) for (const x of live) {
+    const f = /^\\\[\\\[(?:\(\?:)?([A-Z][A-Z0-9]{0,5}_)\)?([가-힣]{1,10})(?![가-힣])/.exec(String(x.find_regex || "")), m = /^!\[[^\]]*\]\(([^)\s]+)\)$/.exec(String(x.replace_string || "").trim());
+    if (!f || !m || had.has(f[2]) || (want && f[1] !== want) || /유치원|어린|아기|꼬마/.test(`${x.name} ${x.find_regex}`)) continue; const key = `${f[2]}:${/프로필|기본/.test(x.name) ? "프로필" : "사진"}`; if (!v[key]) v[key] = m[1];
+  }
+  return v;
+}
 async function artMap(userId, chatId, characterId) {
   const k = `${userId}|${chatId}`; if (arts.has(k) && Date.now() - arts.get(k).at < 60000) return arts.get(k).v;
-  let v = {}; try { v = artOf(withSet(await spindle.regex_scripts.getActive({ target: "display", chatId: chatId || undefined, characterId: characterId || undefined, userId }), chatId ? await prefixOf(userId, chatId) : "")); } catch { /* 그림 없이 쓴다 */ }
+  let v = {}; try { v = await artRules(userId, chatId, characterId); } catch { /* 그림 없이 쓴다 */ }
   arts.set(k, { at: Date.now(), v }); return v;
 }
 const IMG = /^data:image\/(?:png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+$/;
@@ -3232,7 +3320,7 @@ async function cortex(userId, chatId) {
 function artOf(rules) {
   const out = {};
   for (const x of list(rules)) {
-    const m = /^!\[([^\]]*)\]\((data:image\/[^)\s]+|https:\/\/[^)\s]+)\)$/.exec(String(x?.replace_string || "").trim()), who = m?.[1].trim(); if (!who) continue;
+    const m = /^!\[([^\]]*)\]\((data:image\/[^)\s]+|https:\/\/[^)\s]+|\/api\/v1\/images\/[\w-]+)\)$/.exec(String(x?.replace_string || "").trim()), who = m?.[1].trim(); if (!who) continue;
     const tag = (new RegExp(`\\\\\\[\\\\\\[${esc(who)}:(?:\\\\s|\\[ \\]|[*+?])*([^\\\\\\]\\[]{1,20})`).exec(String(x.find_regex || ""))?.[1] || String(x.name || "").replace(who, "")).trim(), key = `${who}:${tag.replace(/\s+/g, "")}`; if (tag && !out[key]) out[key] = m[2];
   }
   return out;
@@ -3256,9 +3344,20 @@ async function prefixOf(userId, chatId) {
   prefixes.set(key, { at: Date.now(), v }); return v;
 }
 const arts = new Map();
+// 본편 사진 묶음이 꺼져 있어도 얼굴은 보이게 한다. 켜진 것이 먼저고, 아무 사진도 없는 인물만 다른 묶음에서 빌린다. 어린 시절 사진은 얼굴로 쓰지 않는다
+async function artRules(userId, chatId, characterId) {
+  const pre = chatId ? await prefixOf(userId, chatId) : "", live = await spindle.regex_scripts.getActive({ target: "display", chatId: chatId || undefined, characterId: characterId || undefined, userId }), off = [];
+  if (!pre) try { for (let at = 0; at < 2000; at += 200) { const p = await spindle.regex_scripts.list({ target: "display", limit: 200, offset: at, userId }), d = p?.data || []; off.push(...d.filter((x) => x.disabled && x.folder !== "BLITZ 사진 2" && (x.scope === "global" || x.scope_id === characterId || x.scope_id === chatId))); if (!d.length || at + 200 >= (p?.total || 0)) break; } } catch { /* 켜진 것만 쓴다 */ }
+  const v = artOf(withSet([...live, ...off], pre)), had = new Set(Object.keys(v).map((k) => k.split(":")[0]));
+  for (const want of ["SH_", ""]) for (const x of live) {
+    const f = /^\\\[\\\[(?:\(\?:)?([A-Z][A-Z0-9]{0,5}_)\)?([가-힣]{1,10})(?![가-힣])/.exec(String(x.find_regex || "")), m = /^!\[[^\]]*\]\(([^)\s]+)\)$/.exec(String(x.replace_string || "").trim());
+    if (!f || !m || had.has(f[2]) || (want && f[1] !== want) || /유치원|어린|아기|꼬마/.test(`${x.name} ${x.find_regex}`)) continue; const key = `${f[2]}:${/프로필|기본/.test(x.name) ? "프로필" : "사진"}`; if (!v[key]) v[key] = m[1];
+  }
+  return v;
+}
 async function artMap(userId, chatId, characterId) {
   const k = `${userId}|${chatId}`; if (arts.has(k) && Date.now() - arts.get(k).at < 60000) return arts.get(k).v;
-  let v = {}; try { v = artOf(withSet(await spindle.regex_scripts.getActive({ target: "display", chatId: chatId || undefined, characterId: characterId || undefined, userId }), chatId ? await prefixOf(userId, chatId) : "")); } catch { /* 그림 없이 쓴다 */ }
+  let v = {}; try { v = await artRules(userId, chatId, characterId); } catch { /* 그림 없이 쓴다 */ }
   arts.set(k, { at: Date.now(), v }); return v;
 }
 const IMG = /^data:image\/(?:png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+$/;
@@ -3586,7 +3685,7 @@ async function cortex(userId, chatId) {
 function artOf(rules) {
   const out = {};
   for (const x of list(rules)) {
-    const m = /^!\[([^\]]*)\]\((data:image\/[^)\s]+|https:\/\/[^)\s]+)\)$/.exec(String(x?.replace_string || "").trim()), who = m?.[1].trim(); if (!who) continue;
+    const m = /^!\[([^\]]*)\]\((data:image\/[^)\s]+|https:\/\/[^)\s]+|\/api\/v1\/images\/[\w-]+)\)$/.exec(String(x?.replace_string || "").trim()), who = m?.[1].trim(); if (!who) continue;
     const tag = (new RegExp(`\\\\\\[\\\\\\[${esc(who)}:(?:\\\\s|\\[ \\]|[*+?])*([^\\\\\\]\\[]{1,20})`).exec(String(x.find_regex || ""))?.[1] || String(x.name || "").replace(who, "")).trim(), key = `${who}:${tag.replace(/\s+/g, "")}`; if (tag && !out[key]) out[key] = m[2];
   }
   return out;
@@ -3610,9 +3709,20 @@ async function prefixOf(userId, chatId) {
   prefixes.set(key, { at: Date.now(), v }); return v;
 }
 const arts = new Map();
+// 본편 사진 묶음이 꺼져 있어도 얼굴은 보이게 한다. 켜진 것이 먼저고, 아무 사진도 없는 인물만 다른 묶음에서 빌린다. 어린 시절 사진은 얼굴로 쓰지 않는다
+async function artRules(userId, chatId, characterId) {
+  const pre = chatId ? await prefixOf(userId, chatId) : "", live = await spindle.regex_scripts.getActive({ target: "display", chatId: chatId || undefined, characterId: characterId || undefined, userId }), off = [];
+  if (!pre) try { for (let at = 0; at < 2000; at += 200) { const p = await spindle.regex_scripts.list({ target: "display", limit: 200, offset: at, userId }), d = p?.data || []; off.push(...d.filter((x) => x.disabled && x.folder !== "BLITZ 사진 2" && (x.scope === "global" || x.scope_id === characterId || x.scope_id === chatId))); if (!d.length || at + 200 >= (p?.total || 0)) break; } } catch { /* 켜진 것만 쓴다 */ }
+  const v = artOf(withSet([...live, ...off], pre)), had = new Set(Object.keys(v).map((k) => k.split(":")[0]));
+  for (const want of ["SH_", ""]) for (const x of live) {
+    const f = /^\\\[\\\[(?:\(\?:)?([A-Z][A-Z0-9]{0,5}_)\)?([가-힣]{1,10})(?![가-힣])/.exec(String(x.find_regex || "")), m = /^!\[[^\]]*\]\(([^)\s]+)\)$/.exec(String(x.replace_string || "").trim());
+    if (!f || !m || had.has(f[2]) || (want && f[1] !== want) || /유치원|어린|아기|꼬마/.test(`${x.name} ${x.find_regex}`)) continue; const key = `${f[2]}:${/프로필|기본/.test(x.name) ? "프로필" : "사진"}`; if (!v[key]) v[key] = m[1];
+  }
+  return v;
+}
 async function artMap(userId, chatId, characterId) {
   const k = `${userId}|${chatId}`; if (arts.has(k) && Date.now() - arts.get(k).at < 60000) return arts.get(k).v;
-  let v = {}; try { v = artOf(withSet(await spindle.regex_scripts.getActive({ target: "display", chatId: chatId || undefined, characterId: characterId || undefined, userId }), chatId ? await prefixOf(userId, chatId) : "")); } catch { /* 그림 없이 쓴다 */ }
+  let v = {}; try { v = await artRules(userId, chatId, characterId); } catch { /* 그림 없이 쓴다 */ }
   arts.set(k, { at: Date.now(), v }); return v;
 }
 const IMG = /^data:image\/(?:png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+$/;
@@ -3959,7 +4069,7 @@ async function cortex(userId, chatId) {
 function artOf(rules) {
   const out = {};
   for (const x of list(rules)) {
-    const m = /^!\[([^\]]*)\]\((data:image\/[^)\s]+|https:\/\/[^)\s]+)\)$/.exec(String(x?.replace_string || "").trim()), who = m?.[1].trim(); if (!who) continue;
+    const m = /^!\[([^\]]*)\]\((data:image\/[^)\s]+|https:\/\/[^)\s]+|\/api\/v1\/images\/[\w-]+)\)$/.exec(String(x?.replace_string || "").trim()), who = m?.[1].trim(); if (!who) continue;
     const tag = (new RegExp(`\\\\\\[\\\\\\[${esc(who)}:(?:\\\\s|\\[ \\]|[*+?])*([^\\\\\\]\\[]{1,20})`).exec(String(x.find_regex || ""))?.[1] || String(x.name || "").replace(who, "")).trim(), key = `${who}:${tag.replace(/\s+/g, "")}`; if (tag && !out[key]) out[key] = m[2];
   }
   return out;
@@ -3983,9 +4093,20 @@ async function prefixOf(userId, chatId) {
   prefixes.set(key, { at: Date.now(), v }); return v;
 }
 const arts = new Map();
+// 본편 사진 묶음이 꺼져 있어도 얼굴은 보이게 한다. 켜진 것이 먼저고, 아무 사진도 없는 인물만 다른 묶음에서 빌린다. 어린 시절 사진은 얼굴로 쓰지 않는다
+async function artRules(userId, chatId, characterId) {
+  const pre = chatId ? await prefixOf(userId, chatId) : "", live = await spindle.regex_scripts.getActive({ target: "display", chatId: chatId || undefined, characterId: characterId || undefined, userId }), off = [];
+  if (!pre) try { for (let at = 0; at < 2000; at += 200) { const p = await spindle.regex_scripts.list({ target: "display", limit: 200, offset: at, userId }), d = p?.data || []; off.push(...d.filter((x) => x.disabled && x.folder !== "BLITZ 사진 2" && (x.scope === "global" || x.scope_id === characterId || x.scope_id === chatId))); if (!d.length || at + 200 >= (p?.total || 0)) break; } } catch { /* 켜진 것만 쓴다 */ }
+  const v = artOf(withSet([...live, ...off], pre)), had = new Set(Object.keys(v).map((k) => k.split(":")[0]));
+  for (const want of ["SH_", ""]) for (const x of live) {
+    const f = /^\\\[\\\[(?:\(\?:)?([A-Z][A-Z0-9]{0,5}_)\)?([가-힣]{1,10})(?![가-힣])/.exec(String(x.find_regex || "")), m = /^!\[[^\]]*\]\(([^)\s]+)\)$/.exec(String(x.replace_string || "").trim());
+    if (!f || !m || had.has(f[2]) || (want && f[1] !== want) || /유치원|어린|아기|꼬마/.test(`${x.name} ${x.find_regex}`)) continue; const key = `${f[2]}:${/프로필|기본/.test(x.name) ? "프로필" : "사진"}`; if (!v[key]) v[key] = m[1];
+  }
+  return v;
+}
 async function artMap(userId, chatId, characterId) {
   const k = `${userId}|${chatId}`; if (arts.has(k) && Date.now() - arts.get(k).at < 60000) return arts.get(k).v;
-  let v = {}; try { v = artOf(withSet(await spindle.regex_scripts.getActive({ target: "display", chatId: chatId || undefined, characterId: characterId || undefined, userId }), chatId ? await prefixOf(userId, chatId) : "")); } catch { /* 그림 없이 쓴다 */ }
+  let v = {}; try { v = await artRules(userId, chatId, characterId); } catch { /* 그림 없이 쓴다 */ }
   arts.set(k, { at: Date.now(), v }); return v;
 }
 const IMG = /^data:image\/(?:png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+$/;
