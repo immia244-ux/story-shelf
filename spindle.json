@@ -1,9 +1,9 @@
 {
-  "version": "2.2.4",
+  "version": "2.3.0",
   "name": "이야기 책장",
   "identifier": "story_shelf",
   "author": "me",
-  "description": "추억, 관계도, 달력, 소셜, 비밀, 옷장 등 책 11권을 한 곳에 모았습니다.",
+  "description": "추억, 관계도, 달력, 비밀, 옷장, 시점과 속마음을 한 곳에 모았습니다. 소셜과 보내지 못한 말은 폰 화면에서 엽니다.",
   "permissions": [
     "generation",
     "chat_mutation",
